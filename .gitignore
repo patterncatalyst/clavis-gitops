@@ -1,0 +1,16 @@
+# Local and secret material
+.env
+*.local.md
+*.local.yaml
+*.pem
+*.key
+kubeconfig*
+cosign.key
+# Generated
+*.log
+tmp/
+out/
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
