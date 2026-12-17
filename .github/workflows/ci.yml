@@ -1,0 +1,29 @@
+# Fast CI gate. The single check the branch ruleset requires: ci-ok.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  scaffold:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Required seed files exist and renovate.json parses
+        run: |
+          for f in README.md LICENSE LICENSE-docs.md renovate.json docs/SURVEY.md; do
+            test -s "$f" || { echo "missing: $f"; exit 1; }
+          done
+          jq -e . renovate.json >/dev/null
+
+  ci-ok:
+    if: always()
+    needs: [scaffold]
+    runs-on: ubuntu-latest
+    steps:
+      - name: All needed jobs succeeded or were skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: jq -e 'to_entries | all(.value.result == "success" or .value.result == "skipped")' <<<"$NEEDS"
