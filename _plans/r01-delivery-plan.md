@@ -58,13 +58,48 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
     registry :5000, StackRox :8443, and :6443 to the apiserver endpoint IP only,
     192.168.126.11 on CRC);
   - pypiserver: read-only root filesystem, no SA token, sized /tmp emptyDir;
-  - `infrastructure/verify-airgap.sh`: 11/11 PASS live (7 network probes, 4
-    `can-i` checks on `clavis-builder`). Negative tests: policy deleted -> the
+  - default-deny ingress on the high side (same-namespace; router to the
+    mirror pod only); the low
+    side can no longer reach the mirror. On CRC the host-networked router is
+    admitted as node traffic either way.
+  - `infrastructure/verify-airgap.sh`: 15/15 PASS live (8 network probes, 4
+    `can-i` checks on `clavis-builder`, 3 admission dry runs) plus a pre-flight that the policy's
+    apiserver ipBlock equals the live endpoints (negative-tested). Negative tests: policy deleted -> the
     pypi.org check fails; 6443 rule widened to port-only -> the external-:6443
     check fails; `edit` bound to the builder -> can-i flips to yes.
-  - Residual, documented not closed: DNS tunnelling through cluster DNS;
-    internal-registry pull-through for `referencePolicy: Local` ImageStreams on
-    CRC; the transfer gate is procedural (`--require-hashes` is the backstop).
+  - Registry pull-through: closed for the Python lane only, verified offline.
+    clavis-python's buildah-airgap strategy checks its storage starts empty,
+    pulls only the Build's `approved-base-images` (by digest), then builds with
+    `--pull=never` and a reject-all signature policy, so buildah itself
+    refuses anything else. A first version parsed the Containerfile in bash;
+    three adversarial review passes found parser differentials
+    (comment-backslash, trailing whitespace, NUL, form feed, BOM, quoted mount
+    keys, continuation joining, indented escape directive, stage-name case),
+    so the parser was dropped. `tests/test_base_gate.sh` runs the block in the
+    strategy's pinned buildah image (35 cases incl. every earlier bypass, an
+    open-policy control and a pre-populated-storage case; mutation-checked:
+    dropping --pull=never, the reject policy or the empty-storage check each
+    fails cases). CI runs it in that image. The Java lane's strategy has no
+    gate (it builds on the low side).
+  - BuildRun override closed: a BuildRun could override `approved-base-images`
+    (confirmed live with a server-side dry run as `clavis-builder`).
+    `infrastructure/admission-highside.yaml` (ValidatingAdmissionPolicy) denies
+    BuildRun paramValues/env/source/output/volumes/scheduling overrides and
+    inline build specs, pins the SA to `clavis-builder`, and requires
+    high-side Builds to use `buildah-airgap`. v1alpha1 requests are converted
+    and denied too.
+  - The strategy's buildah pin had been garbage-collected on quay.io (the
+    floating `v1.46.1` tag is rebuilt nightly). Re-pinned to the
+    `v1.46.1-immutable` tag's digest. All other pinned digests resolve.
+  - Not yet run on a cluster: the gate's pull runs inside the build pod and
+    uses the step image's registries.conf, not node mirrors/IDMS, so under the
+    egress policy it reaches only the internal registry.
+  - Residual: `ADD <url>` / `RUN curl` reach every allowed destination (mirror,
+    internal registry, StackRox, apiserver); `--require-hashes` and
+    `--no-index` are enforced by the Containerfile, not the strategy.
+  - Residual, moved to the Python lane: DNS tunnelling and the procedural
+    transfer gate. Fix = hermetic build (prefetch from verified bundles,
+    `buildah --network=none`).
   - Deferred until a consumer exists: MinIO (transfer-gate bundle store) and the
     anyuid Role (otel-lgtm, observability phase).
   - Secrets are created in the phase that produces them, never committed:
@@ -78,8 +113,15 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
 - [ ] **Delivery and observability**: Argo AppProject + Application (by digest);
   Rollouts canary promote + rollback; in-cluster OTel collector +
   grafana/otel-lgtm + edge-TLS Routes.
-- [ ] **Air-gap Python lane**: load the curated wheelhouse into the mirror via
-  the transfer gate; `--no-index --require-hashes` build in `clavis-highside`.
+- [ ] **Air-gap Python lane**: first on-cluster BuildRun. Mirror the approved
+  bases into the internal registry and mount a registries.conf (ConfigMap) in
+  the strategy step that maps `registry.access.redhat.com` to it
+  (mirror-by-digest-only), so the gate's in-pod pull works under the egress
+  policy. Then a hermetic build. Transfer tooling (signed
+  bundle, verify on ingest, load mirror) replaces the manual `oc rsync`; a
+  prefetch step pulls wheels, crates and RPMs from verified bundles into the
+  workspace and `buildah` runs with `--network=none`, which closes DNS
+  tunnelling for build steps. `--no-index --require-hashes` stays.
   The deny-egress policy blocks pulls made inside the build pod, so this needs:
   the ubi10 base images mirrored into the internal registry plus an
   ImageDigestMirrorSet, and the source in an in-cluster Git or a source bundle.
@@ -94,8 +136,11 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
 - [x] clavis-python `create-buildrun` interpolated BUILD_NAME into YAML
   unvalidated and set no ServiceAccount; now validated and runs as
   `clavis-builder`.
-- Lane `ubi10/ubi-minimal:10.3` digest pin is behind the current 10.3 release
-  (Renovate should raise it).
+- [x] Lane `ubi10/ubi-minimal:10.3` digest pin was behind; bumped.
+- [ ] All Containerfile base pins (ubi10/ubi, python-314-minimal, openjdk-25,
+  openjdk-25-runtime) are behind current releases. Bump at the start of the
+  signing phase, where the first on-cluster Java build verifies them; update
+  the Python Build's `approved-base-images` with them.
 
 ## Resource watch (top risk)
 

@@ -4,8 +4,10 @@
 # Pod images (step images, the mirror) are pulled by the kubelet on the node
 # and are not affected by this policy. Pulls made INSIDE a pod are: the buildah
 # step's FROM images and the Shipwright source clone. A high-side build
-# therefore needs its base images mirrored into the internal registry (with an
-# ImageDigestMirrorSet) and its source in an in-cluster Git or a source bundle.
+# therefore needs its base images mirrored into the internal registry, a
+# registries.conf inside the step that maps the public names to it (node
+# mirror settings and ImageDigestMirrorSets do not reach buildah in a pod), and
+# its source in an in-cluster Git or a source bundle.
 #
 # Residual paths this policy does not close (documented, not tested):
 #   - DNS: cluster DNS resolves external names recursively, so a hostile step
@@ -13,8 +15,8 @@
 #     real high side.
 #   - Registry pull-through: the internal registry fetches upstream content for
 #     ImageStreams with referencePolicy Local (the `openshift` sample streams
-#     on CRC). On a disconnected cluster the registry has no upstream to reach;
-#     on CRC, build FROM digests mirrored into this namespace only.
+#     on CRC). The Python lane's build strategy builds with --pull=never from
+#     the approved images only; a disconnected cluster's registry has no upstream.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

@@ -7,3 +7,5 @@ resources:
   - rbac-highside.yaml
   - pypi-mirror.yaml
   - networkpolicy-highside.yaml
+  - networkpolicy-highside-ingress.yaml
+  - admission-highside.yaml

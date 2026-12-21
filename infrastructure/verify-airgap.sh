@@ -9,22 +9,29 @@
 #   5. low side reaches an external host on :6443        -> control, must PASS
 #   6. high side reaches the same external host on :6443 -> must be BLOCKED
 #   7. the mirror refuses an anonymous upload            -> must be REFUSED
+#   8. low side reaches the high-side mirror             -> must be BLOCKED
 # Identity (oc auth can-i as the high-side build SA, clavis-builder):
-#   8. may create BuildRuns                              -> yes
-#   9. may NOT delete NetworkPolicies                    -> no
-#  10. may NOT patch NetworkPolicies                     -> no
-#  11. may NOT exec into pods (would bypass the gate)    -> no
+#   9. may create BuildRuns                              -> yes
+#  10. may NOT delete NetworkPolicies                    -> no
+#  11. may NOT patch NetworkPolicies                     -> no
+#  12. may NOT exec into pods (would bypass the gate)    -> no
+# Admission (server-side dry runs against admission-highside.yaml):
+#  13. a BuildRun that only names the Build              -> admitted
+#  14. a BuildRun overriding approved-base-images        -> denied
+#  15. a Build using a strategy other than buildah-airgap -> denied
+# Pre-flight: the egress policy's apiserver ipBlock equals the live apiserver
+# endpoints, so a cluster other than CRC fails loudly instead of half-working.
 #
 # Checks 5-6 prove the apiserver rule is scoped to the apiserver, not the port.
 # The controls (1, 5) need outbound internet from the low side: pypi.org and
 # portquiz.net, which answers HTTP on every TCP port. A 000 on checks 4 and 6
 # counts as blocked only because 1, 2, 3 and 5 show DNS and routing work.
 #
-# Not covered: DNS tunnelling and registry pull-through (see the comments in
-# networkpolicy-highside.yaml).
+# Not covered: DNS tunnelling, and a real build (see the comments in
+# networkpolicy-highside.yaml and the base-image gate in clavis-python).
 #
-# Exits non-zero if any expectation fails. Needs `oc` logged in as an admin
-# who may impersonate ServiceAccounts.
+# Exits non-zero if any expectation fails. Needs `jq` and `oc` logged in as an
+# admin who may impersonate ServiceAccounts. Assumes IPv4 apiserver endpoints.
 set -euo pipefail
 
 # ubi10/ubi-minimal 10.3, pinned by digest (ships curl).
@@ -37,10 +44,19 @@ PROBE_LABEL="clavis.patterncatalyst.io/probe=airgap"
 BUILDER="system:serviceaccount:clavis-highside:clavis-builder"
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 2; }
+command -v jq >/dev/null || die "jq is required"
 oc whoami >/dev/null || die "oc is not logged in"
 for ns in clavis clavis-highside; do
   oc get namespace "$ns" >/dev/null || die "namespace $ns is missing; apply infrastructure/ first"
 done
+
+# The apiserver rule names IPs; they must match this cluster's endpoints.
+want_cidrs=$(oc get endpointslice -n default -l kubernetes.io/service-name=kubernetes \
+  -o jsonpath='{range .items[*].endpoints[*].addresses[*]}{@}/32{"\n"}{end}' | sort -u)
+have_cidrs=$(oc get networkpolicy deny-egress-except-internal -n clavis-highside -o json |
+  jq -r '.spec.egress[] | select(any(.ports[]?; .port == 6443)) | .to[]?.ipBlock.cidr' | sort -u)
+[[ -n "$want_cidrs" && "$want_cidrs" == "$have_cidrs" ]] ||
+  die "apiserver ipBlock in networkpolicy-highside.yaml ($(echo $have_cidrs)) does not match the live endpoints ($(echo $want_cidrs))"
 
 cleanup() {
   oc delete pod -n clavis -l "$PROBE_LABEL" --ignore-not-found --wait=false >/dev/null 2>&1 || true
@@ -64,6 +80,36 @@ can_i() {
   oc auth can-i "$1" "$2" --as="$BUILDER" -n clavis-highside 2>/dev/null || true
 }
 
+# admit <as-user|-> <manifest>: prints admitted, denied (by a clavis policy) or
+# the error, from a server-side dry run that writes nothing.
+admit() {
+  local as=() out
+  [[ $1 == - ]] || as=(--as="$1")
+  if out=$(printf '%s\n' "$2" | oc create --dry-run=server -n clavis-highside "${as[@]}" -o name -f - 2>&1); then
+    echo admitted
+  elif [[ $out == *"ValidatingAdmissionPolicy 'clavis-highside-"* ]]; then
+    echo denied
+  else
+    echo "$out" | tail -1
+  fi
+}
+
+BUILDRUN='apiVersion: shipwright.io/v1beta1
+kind: BuildRun
+metadata: {generateName: airgap-probe-}
+spec:
+  build: {name: clavis-python}
+  serviceAccount: clavis-builder'
+OVERRIDE="$BUILDRUN
+  paramValues: [{name: approved-base-images, value: quay.io/evil/x@sha256:$(printf '0%.0s' {1..64})}]"
+UNGATED='apiVersion: shipwright.io/v1beta1
+kind: Build
+metadata: {name: airgap-probe-ungated}
+spec:
+  source: {type: Git, git: {url: https://git.internal.example/x.git}}
+  strategy: {kind: ClusterBuildStrategy, name: buildah}
+  output: {image: registry.internal.example/x}'
+
 check() {
   local label=$1 got=$2 want=$3
   if [[ "$got" =~ ^($want)$ ]]; then
@@ -81,9 +127,13 @@ check "high side blocked from pypi.org"           "$(probe clavis-highside "$PUB
 check "low side reaches external :6443 (control)" "$(probe clavis "$EXTERNAL_6443")"             '200'
 check "high side blocked from external :6443"     "$(probe clavis-highside "$EXTERNAL_6443")"    '000'
 check "mirror refuses anonymous upload"           "$(probe clavis-highside -X POST -F ':action=file_upload' "$MIRROR_URL/")" '401|403'
+check "low side blocked from the high-side mirror" "$(probe clavis "$MIRROR_URL/simple/")"       '000'
 check "builder SA may create BuildRuns"           "$(can_i create buildruns.shipwright.io)"      'yes'
 check "builder SA may not delete NetworkPolicies" "$(can_i delete networkpolicies.networking.k8s.io)" 'no'
 check "builder SA may not patch NetworkPolicies"  "$(can_i patch networkpolicies.networking.k8s.io)"  'no'
 check "builder SA may not exec into pods"         "$(can_i create pods/exec)"                    'no'
+check "plain BuildRun is admitted"                "$(admit "$BUILDER" "$BUILDRUN")"              'admitted'
+check "BuildRun overriding the base list denied"  "$(admit "$BUILDER" "$OVERRIDE")"              'denied'
+check "Build with an ungated strategy denied"     "$(admit - "$UNGATED")"                        'denied'
 
 exit "$fail"
