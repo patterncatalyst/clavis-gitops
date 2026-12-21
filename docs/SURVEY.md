@@ -1,4 +1,4 @@
-# clavis r00 — pin survey (S1)
+# clavis r00 — pin survey
 
 Environment (installed + verified 2026-12-16):
 - CRC 2.65.0 / OpenShift 5.0.0 / Kubernetes 1.36 / RHCOS = RHEL 10.2 (GA 2026-11-09)

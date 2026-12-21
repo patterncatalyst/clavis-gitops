@@ -1,0 +1,72 @@
+# High-side build identity.
+#
+# OpenShift Pipelines namespace sync gives every namespace a `pipeline`
+# ServiceAccount bound to ClusterRole `edit`. On the high side that is too
+# much: `edit` can delete the deny-egress NetworkPolicy and exec into the PyPI
+# mirror pod, which would undo the air gap and bypass the transfer gate. High-
+# side PipelineRuns and BuildRuns therefore run as `clavis-builder`, which
+# holds only what a build needs:
+#   - create and watch Shipwright BuildRuns          (clavis-buildrun-driver)
+#   - run the buildah step under pipelines-scc       (pipelines-scc-clusterrole)
+#   - push the image to this namespace's registry    (system:image-builder)
+# verify-airgap.sh asserts the negative: no NetworkPolicy writes, no pods/exec.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: clavis-builder
+  namespace: clavis-highside
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: clavis-buildrun-driver
+  namespace: clavis-highside
+rules:
+  - apiGroups: ["shipwright.io"]
+    resources: ["builds"]
+    verbs: ["get", "list"]
+  - apiGroups: ["shipwright.io"]
+    resources: ["buildruns"]
+    verbs: ["create", "get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: clavis-buildrun-driver
+  namespace: clavis-highside
+subjects:
+  - kind: ServiceAccount
+    name: clavis-builder
+    namespace: clavis-highside
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: clavis-buildrun-driver
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: clavis-builder-scc
+  namespace: clavis-highside
+subjects:
+  - kind: ServiceAccount
+    name: clavis-builder
+    namespace: clavis-highside
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: pipelines-scc-clusterrole
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: clavis-builder-image-push
+  namespace: clavis-highside
+subjects:
+  - kind: ServiceAccount
+    name: clavis-builder
+    namespace: clavis-highside
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:image-builder

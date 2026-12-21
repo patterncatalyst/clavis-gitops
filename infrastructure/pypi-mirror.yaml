@@ -1,0 +1,121 @@
+# In-cluster PyPI mirror for the high side. pypiserver serves a curated
+# wheelhouse from a PVC; nothing reaches the public index.
+#   --disable-fallback  never redirect a miss to pypi.org
+#   no password file    uploads are refused; the wheelhouse is loaded by
+#                       `oc rsync` after it passes the transfer gate
+# Simple index: http://pypi-mirror.clavis-highside.svc:8080/simple/
+# Flat links:   http://pypi-mirror.clavis-highside.svc:8080/packages/
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pypi-mirror
+  namespace: clavis-highside
+  labels:
+    app.kubernetes.io/name: pypi-mirror
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pypi-mirror
+  namespace: clavis-highside
+  labels:
+    app.kubernetes.io/name: pypi-mirror
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pypi-mirror
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: pypi-mirror
+    spec:
+      # The server never calls the Kubernetes API; keep a token out of the pod.
+      automountServiceAccountToken: false
+      containers:
+        - name: pypiserver
+          # pypiserver v2.4.3 (latest stable, 2026-11-08), pinned by digest.
+          # A disconnected cluster serves this from its internal registry.
+          image: docker.io/pypiserver/pypiserver:v2.4.3@sha256:038126afe344248e83f938c1fd889a064c683322074373636821099a721f1fcf
+          # Bypass the image entrypoint (it expects to start as root) so the
+          # pod runs under restricted-v2 with an arbitrary UID.
+          command: ["pypi-server"]
+          args: ["run", "--port", "8080", "--disable-fallback", "/data/packages"]
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: packages
+              mountPath: /data/packages
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: packages
+          persistentVolumeClaim:
+            claimName: pypi-mirror
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pypi-mirror
+  namespace: clavis-highside
+  labels:
+    app.kubernetes.io/name: pypi-mirror
+spec:
+  selector:
+    app.kubernetes.io/name: pypi-mirror
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+# Edge-TLS Route so a reader can browse the curated index from the workstation.
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: pypi-mirror
+  namespace: clavis-highside
+  labels:
+    app.kubernetes.io/name: pypi-mirror
+spec:
+  to:
+    kind: Service
+    name: pypi-mirror
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

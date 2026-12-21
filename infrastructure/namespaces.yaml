@@ -1,0 +1,19 @@
+# Two namespaces model the two sides of the transfer gate on one cluster.
+# clavis           low side: the Java lane builds with ordinary egress.
+# clavis-highside  high side: the Python lane builds with egress denied
+#                  (see networkpolicy-highside.yaml), so every input a build
+#                  fetches must come from the in-cluster registry or the
+#                  in-cluster PyPI mirror.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: clavis
+  labels:
+    clavis.patterncatalyst.io/side: low
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: clavis-highside
+  labels:
+    clavis.patterncatalyst.io/side: high
