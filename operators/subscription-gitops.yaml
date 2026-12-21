@@ -1,0 +1,16 @@
+# Red Hat OpenShift GitOps (Argo CD + Argo Rollouts).
+# AllNamespaces install mode, so the global OperatorGroup in openshift-operators
+# applies and no per-namespace OperatorGroup is needed. The operator then
+# deploys a default Argo CD instance into the openshift-gitops namespace.
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: openshift-gitops-operator
+  namespace: openshift-operators
+spec:
+  channel: latest
+  name: openshift-gitops-operator
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  installPlanApproval: Manual
+  startingCSV: openshift-gitops-operator.v1.23.0
