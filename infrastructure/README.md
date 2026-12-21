@@ -4,8 +4,9 @@ Cluster scaffolding the two build lanes run on. Apply it after the operators:
 
 ```bash
 bootstrap/install-operators.sh
-oc apply --server-side -k infrastructure/
+oc apply --server-side --force-conflicts -k infrastructure/   # Chains settings take over operator defaults
 infrastructure/verify-airgap.sh
+infrastructure/verify-signing.sh     # after the signing key exists; add an image to verify it
 ```
 
 | File | What it creates |
@@ -16,6 +17,8 @@ infrastructure/verify-airgap.sh
 | `networkpolicy-highside.yaml` | Denies all egress from `clavis-highside` except same-namespace, DNS, the internal registry, StackRox Central and the Kubernetes API |
 | `networkpolicy-highside-ingress.yaml` | Denies ingress to `clavis-highside` except from the same namespace, and lets the router reach only the mirror pod |
 | `admission-highside.yaml` | Admission policies: a high-side BuildRun names a Build, runs as `clavis-builder` and overrides nothing; a high-side Build uses the gated `buildah-airgap` strategy |
+| `tektonconfig-chains.yaml` | Tekton Chains settings, applied server-side so only `spec.chain` is owned here: cosign key signer (x509), image signatures and PipelineRun provenance stored in the OCI registry, no TaskRun attestations, no transparency log |
+| `verify-signing.sh` | 8 checks on the Chains settings, the key Secret (names only) and that build ServiceAccounts cannot get, list or watch it; given an image, 3 more: `cosign verify --key`, signed provenance from a PipelineRun of the gated pipeline in which the scan gate succeeded, and a throwaway key rejected. `--key <file>` verifies against a public key you hold |
 | `verify-airgap.sh` | 15 checks: probe pods show the high side reaches the mirror and the Kubernetes API but not the internet, the low side cannot reach the mirror, and the mirror refuses uploads; `clavis-builder` cannot change the NetworkPolicy or exec into pods; server-side dry runs show the admission policies deny a BuildRun override and an ungated Build. A pre-flight fails if the policy's apiserver IP does not match the cluster |
 
 `verify-airgap.sh` needs outbound internet from the low side for its two
@@ -97,3 +100,25 @@ shell in the step that produces its value:
 
 A registry pull/push Secret is needed only if an external registry replaces the
 built-in one.
+
+The Pipelines operator creates `signing-secrets` empty, and cosign fills it in.
+cosign prompts for a password that encrypts the private key; keep it in your
+password manager. cosign also stores that password in the Secret as
+`cosign.password`, so anyone who can read Secrets in `openshift-pipelines`, or
+read etcd, holds the key: encrypt etcd, or use a KMS-backed signer, in
+production. The Chains controller does not reload the key on its own, so
+restart it afterwards:
+
+```bash
+oc rollout restart deploy/tekton-chains-controller -n openshift-pipelines
+```
+
+## What a signature proves
+
+Chains signs the image named in the results of any TaskRun or PipelineRun on
+the cluster, whatever namespace it runs in. A valid signature therefore means
+some run named the image, not that it passed the scan gate. The PipelineRun
+provenance, signed with the same key, records the pipeline name and every
+task's status, and `verify-signing.sh` checks it. It does not record the
+namespace, so limit who may create Pipelines, Tasks and PipelineRuns, and make
+deploy-time admission check the provenance rather than only the signature.

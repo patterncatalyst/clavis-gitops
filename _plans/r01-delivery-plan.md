@@ -105,8 +105,38 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
   - Secrets are created in the phase that produces them, never committed:
     `signing-secrets` (Chains), `stackrox-roxctl-token` (StackRox), registry
     auth (only if an external registry replaces the built-in one).
-- [ ] **Signing**: Tekton Chains config + cosign key in signing-secrets; run the
-  Java pipeline; confirm Chains signs the gated IMAGE_DIGEST; `cosign verify --key`.
+- [~] **Signing**: Chains config in `infrastructure/tektonconfig-chains.yaml`
+  (x509 key signer, image signatures + PipelineRun provenance in OCI, TaskRun
+  attestations off, in-toto/SLSA v0.2, transparency off), applied live
+  (first apply needs --force-conflicts). Key generated from the operator's own
+  shell into signing-secrets (cosign prompts for a password). Chains did not
+  load the key until `oc rollout restart deploy/tekton-chains-controller`
+  ("no valid private key found"); documented in the infra README.
+  - Trust-model finding (live): Chains signs the image from ANY TaskRun or
+    PipelineRun whose results name it; running `clavis-emit-image` alone got
+    sha256:09a26492... signed. TaskRun storage "" stops TaskRun attestations
+    but NOT TaskRun image signatures (confirmed). So signature != gated.
+    ch10, ch13 scope, the deck notes and the presenter guide corrected.
+  - `verify-signing.sh` now checks provenance: a verified SLSA attestation
+    from a PipelineRun of `$PIPELINE` (default clavis-java-build) with
+    syft-sbom, scan-gate, emit-image Succeeded and the image digest as subject.
+    Format taken from a real PipelineRun attestation; policy positive/negative
+    controls pass. On the bare-TaskRun image: signature verifies, provenance
+    FAILS (correct). 8 settings/custody checks + 3 image checks.
+  - Provenance has no namespace field (only spoofable Results annotations), so
+    a same-named pipeline elsewhere would pass. TODO: RBAC/VAP limiting who
+    can create Pipelines/Tasks/PipelineRuns; StackRox "trusted signers"
+    admission checks signatures only, so deploy-time admission also needs a
+    provenance-aware check (decide in the StackRox phase: e.g. a VAP-backed
+    or policy-controller check on the attestation).
+  - Remaining: full `clavis-java-build` run (needs StackRox Central) from the
+    pushed branch, its provenance passing check 10, and a failing-gate run
+    leaving no pipeline signature.
+  - The deck's speaker note is fixed in deck.js; the committed r00.0 pptx is
+    rebuilt with the r01 deck (decks last).
+- [x] Base pins bumped (ubi10/ubi 7494c76b, python-314-minimal a855d755,
+  openjdk-25 9b2952a5, openjdk-25-runtime 21c2251e) in both Containerfiles, the
+  Python Build's approved list, the SURVEYs and the pins chapter.
 - [ ] **StackRox**: Central + SecuredCluster; offline DB; policies-as-code
   (fixable-CVE build gate, trusted-signers admission); image-integration; prove
   the gate fails a vulnerable image and admission blocks an unsigned one.
@@ -137,10 +167,7 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
   unvalidated and set no ServiceAccount; now validated and runs as
   `clavis-builder`.
 - [x] Lane `ubi10/ubi-minimal:10.3` digest pin was behind; bumped.
-- [ ] All Containerfile base pins (ubi10/ubi, python-314-minimal, openjdk-25,
-  openjdk-25-runtime) are behind current releases. Bump at the start of the
-  signing phase, where the first on-cluster Java build verifies them; update
-  the Python Build's `approved-base-images` with them.
+- [x] All Containerfile base pins bumped (see Signing).
 
 ## Resource watch (top risk)
 

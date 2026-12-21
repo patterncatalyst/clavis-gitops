@@ -12,13 +12,13 @@ This repo is the delivery side of clavis. Both build repos, [clavis-java](https:
 |---|---|
 | [`operators/`](operators/) | Pinned operator Subscriptions (Manual approval) |
 | [`bootstrap/`](bootstrap/) | `install-operators.sh`, which approves only the pinned InstallPlans, and its offline test |
-| [`infrastructure/`](infrastructure/) | Namespaces, the high-side build identity, the in-cluster PyPI mirror, the deny-egress NetworkPolicy, and `verify-airgap.sh` |
+| [`infrastructure/`](infrastructure/) | Namespaces, the high-side build identity, the in-cluster PyPI mirror, the high-side NetworkPolicies and admission policies, the Tekton Chains settings, `verify-airgap.sh` and `verify-signing.sh` |
 
 Bring-up on OpenShift Local:
 
 ```bash
 bootstrap/install-operators.sh
-oc apply --server-side -k infrastructure/
+oc apply --server-side --force-conflicts -k infrastructure/
 infrastructure/verify-airgap.sh
 ```
 

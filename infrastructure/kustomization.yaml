@@ -9,3 +9,4 @@ resources:
   - networkpolicy-highside.yaml
   - networkpolicy-highside-ingress.yaml
   - admission-highside.yaml
+  - tektonconfig-chains.yaml
