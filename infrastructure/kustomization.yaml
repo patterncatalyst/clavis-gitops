@@ -2,6 +2,10 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 # Cluster scaffolding the two build lanes run on. Apply after ../operators/.
 # No Secret is defined here; see README.md for how each one is created.
+# The clavis-release-admins Group is created at install time (README.md): its
+# members are a site decision, and an apply would reset a list kept here.
+# tektonconfig.yaml holds every TektonConfig setting: a second TektonConfig
+# manifest applied server-side would drop the fields the first one owns.
 resources:
   - namespaces.yaml
   - rbac-highside.yaml
@@ -9,4 +13,5 @@ resources:
   - networkpolicy-highside.yaml
   - networkpolicy-highside-ingress.yaml
   - admission-highside.yaml
-  - tektonconfig-chains.yaml
+  - admission-pipelines.yaml
+  - tektonconfig.yaml

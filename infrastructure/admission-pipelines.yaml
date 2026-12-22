@@ -1,0 +1,228 @@
+# Who can define a gated pipeline, and where and how a run can claim to be one.
+#
+# verify-signing.sh trusts a SLSA provenance attestation when it names the
+# pipeline (label tekton.dev/pipeline) and lists the gate tasks as Succeeded.
+# Chains signs with one cluster-wide key and the provenance records neither the
+# namespace nor where a remotely resolved Pipeline came from, so both claims are
+# only as good as the rules about who can produce them. Without these policies:
+#   - anyone with `edit` in `clavis`, including the `pipeline` ServiceAccount
+#     every PipelineRun step runs as, could rewrite the Pipeline, its Tasks, a
+#     StepAction or the Shipwright Build, and the next run would still be "gated";
+#   - a PipelineRun with an inline pipelineSpec gets tekton.dev/pipeline set to
+#     its own name, so a run named clavis-java-build in any namespace, with any
+#     tasks, would carry the label the check looks for;
+#   - a Pipeline named clavis-java-build in another namespace would do the same;
+#   - a run of the real Pipeline could point the scan gate at its own StackRox
+#     Central (which approves everything, and receives the API token), push to
+#     another repository, or override the pods and ServiceAccounts its tasks run
+#     with.
+#
+# The clavis namespaces are named here and matched on kubernetes.io/metadata.name,
+# which the apiserver sets and nobody can change.
+#   - clavis-build-definitions: in the clavis namespaces, Pipelines, Tasks,
+#     StepActions, Builds and BuildStrategies are written only by members of the
+#     OpenShift Group clavis-release-admins, system:masters, or Argo CD's
+#     application controller. An update that leaves spec, owner references and
+#     finalizers alone (a label, an annotation) is allowed for anyone RBAC
+#     allows. The namespace controller and garbage collector may delete, so the
+#     namespace can be removed.
+#   - clavis-reserved-pipeline-names: elsewhere, no Pipeline may be named clavis-*.
+#   - clavis-pipelinerun-identity: a PipelineRun that could end up labelled with
+#     a clavis-* pipeline (by its name, generateName, pipelineRef or a label it
+#     sets) must run in a clavis namespace, reference the Pipeline by name with
+#     no inline spec and no resolver, send the scan gate to the cluster's own
+#     Central, push only to its namespace in the internal registry, and override
+#     no pod template, per-task spec or ServiceAccount other than the lane's
+#     build identity. Only the Tekton controller may change the label afterwards.
+# Remote resolvers can still label a run from a fetched document and Chains
+# records no configSource, so tektonconfig.yaml switches them off.
+# verify-pipeline-identity.sh checks all of it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: clavis-build-definitions
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Equivalent
+    resourceRules:
+      - apiGroups: ["tekton.dev"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["pipelines", "tasks"]
+      - apiGroups: ["tekton.dev"]
+        apiVersions: ["v1beta1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["stepactions"]
+      - apiGroups: ["shipwright.io"]
+        apiVersions: ["v1beta1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["builds", "buildstrategies"]
+  variables:
+    - name: releaseAdmin
+      expression: >-
+        request.userInfo.username ==
+        'system:serviceaccount:openshift-gitops:openshift-gitops-argocd-application-controller' ||
+        (has(request.userInfo.groups) &&
+         request.userInfo.groups.exists(g, g == 'clavis-release-admins' || g == 'system:masters'))
+    # Cascading deletes when the namespace is removed. Owner references cannot be
+    # added by anyone else (metadataOnly pins them), so the garbage collector can
+    # only remove what an admin made dependent.
+    - name: cleanup
+      expression: >-
+        request.operation == 'DELETE' && request.userInfo.username in [
+          'system:serviceaccount:kube-system:namespace-controller',
+          'system:serviceaccount:kube-system:generic-garbage-collector']
+    - name: metadataOnly
+      expression: >-
+        request.operation == 'UPDATE' &&
+        has(object.spec) == has(oldObject.spec) &&
+        (!has(object.spec) || object.spec == oldObject.spec) &&
+        has(object.metadata.ownerReferences) == has(oldObject.metadata.ownerReferences) &&
+        (!has(object.metadata.ownerReferences) ||
+         object.metadata.ownerReferences == oldObject.metadata.ownerReferences) &&
+        has(object.metadata.finalizers) == has(oldObject.metadata.finalizers) &&
+        (!has(object.metadata.finalizers) ||
+         object.metadata.finalizers == oldObject.metadata.finalizers)
+  validations:
+    - expression: "variables.releaseAdmin || variables.cleanup || variables.metadataOnly"
+      messageExpression: >-
+        'only clavis-release-admins or Argo CD may ' + request.operation.lowerAscii() + ' a ' +
+        request.kind.kind + ' in a clavis build namespace'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: clavis-build-definitions
+spec:
+  policyName: clavis-build-definitions
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: ["clavis", "clavis-highside"]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: clavis-reserved-pipeline-names
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Equivalent
+    resourceRules:
+      - apiGroups: ["tekton.dev"]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pipelines"]
+  validations:
+    - expression: >-
+        !(has(object.metadata.name) && object.metadata.name.startsWith('clavis-')) &&
+        !(has(object.metadata.generateName) && object.metadata.generateName.startsWith('clavis-'))
+      message: "Pipeline names starting with clavis- are reserved for the clavis build namespaces"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: clavis-reserved-pipeline-names
+spec:
+  policyName: clavis-reserved-pipeline-names
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: ["clavis", "clavis-highside"]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: clavis-pipelinerun-identity
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Equivalent
+    resourceRules:
+      - apiGroups: ["tekton.dev"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pipelineruns"]
+  variables:
+    - name: create
+      expression: "request.operation == 'CREATE'"
+    - name: label
+      expression: >-
+        has(object.metadata.labels) && 'tekton.dev/pipeline' in object.metadata.labels
+        ? object.metadata.labels['tekton.dev/pipeline'] : ''
+    - name: oldLabel
+      expression: >-
+        request.operation == 'UPDATE' && has(oldObject.metadata.labels) &&
+        'tekton.dev/pipeline' in oldObject.metadata.labels
+        ? oldObject.metadata.labels['tekton.dev/pipeline'] : ''
+    - name: refName
+      expression: >-
+        has(object.spec.pipelineRef) && has(object.spec.pipelineRef.name)
+        ? object.spec.pipelineRef.name : ''
+    - name: claimsClavis
+      expression: >-
+        (has(object.metadata.name) && object.metadata.name.startsWith('clavis-')) ||
+        (has(object.metadata.generateName) && object.metadata.generateName.startsWith('clavis-')) ||
+        variables.refName.startsWith('clavis-') || variables.label.startsWith('clavis-')
+    - name: ns
+      expression: "namespaceObject.metadata.name"
+    - name: params
+      expression: "has(object.spec.params) ? object.spec.params : []"
+    - name: gated
+      expression: "variables.create && variables.claimsClavis"
+  validations:
+    - expression: "!variables.gated || variables.ns in ['clavis', 'clavis-highside']"
+      message: "a PipelineRun of a clavis-* pipeline must run in a clavis build namespace"
+    # A pipelineRef name rules out an inline pipelineSpec: Tekton rejects a run
+    # that sets both, and the CRD schema does not declare pipelineSpec for CEL.
+    - expression: >-
+        !variables.gated ||
+        (variables.refName != '' && !has(object.spec.pipelineRef.resolver))
+      message: "a PipelineRun of a clavis-* pipeline must reference the Pipeline by name: no inline pipelineSpec, no resolver"
+    - expression: "!variables.gated || variables.label == '' || variables.label == variables.refName"
+      message: "a PipelineRun may not set the tekton.dev/pipeline label to anything but its pipelineRef name"
+    - expression: >-
+        !variables.gated || variables.params.all(p,
+          p.name != 'central-endpoint' || p.value == 'central.stackrox.svc:443')
+      message: "the scan gate of a clavis-* pipeline must use the cluster's Central, central.stackrox.svc:443"
+    - expression: >-
+        !variables.gated || variables.params.all(p,
+          !(p.name in ['image-repository', 'output-image']) ||
+          (type(p.value) == string && p.value.startsWith(
+            'image-registry.openshift-image-registry.svc:5000/' + variables.ns + '/')))
+      message: "a clavis-* pipeline pushes only to its own namespace in the internal registry"
+    - expression: >-
+        !variables.gated ||
+        (!has(object.spec.taskRunSpecs) &&
+         !(has(object.spec.taskRunTemplate) && has(object.spec.taskRunTemplate.podTemplate)))
+      message: "a PipelineRun of a clavis-* pipeline may not override the pod template or per-task specs"
+    # The high side must name clavis-builder: Tekton's defaulting webhook fills
+    # an unset ServiceAccount with config-defaults' default-service-account
+    # (`pipeline`, which holds edit there) before this policy runs. The
+    # unset branch only matters on a cluster that clears that default.
+    - expression: >-
+        !variables.gated ||
+        (has(object.spec.taskRunTemplate) && has(object.spec.taskRunTemplate.serviceAccountName)
+          ? object.spec.taskRunTemplate.serviceAccountName ==
+              (variables.ns == 'clavis-highside' ? 'clavis-builder' : 'pipeline')
+          : variables.ns != 'clavis-highside')
+      message: "a PipelineRun of a clavis-* pipeline runs as its lane's build identity (pipeline in clavis, clavis-builder in clavis-highside)"
+    - expression: >-
+        variables.create || variables.label == variables.oldLabel ||
+        request.userInfo.username == 'system:serviceaccount:openshift-pipelines:tekton-pipelines-controller'
+      message: "only the Tekton controller may change a PipelineRun's tekton.dev/pipeline label"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: clavis-pipelinerun-identity
+spec:
+  policyName: clavis-pipelinerun-identity
+  validationActions: [Deny]

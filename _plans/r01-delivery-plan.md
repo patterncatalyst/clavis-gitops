@@ -105,7 +105,7 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
   - Secrets are created in the phase that produces them, never committed:
     `signing-secrets` (Chains), `stackrox-roxctl-token` (StackRox), registry
     auth (only if an external registry replaces the built-in one).
-- [~] **Signing**: Chains config in `infrastructure/tektonconfig-chains.yaml`
+- [~] **Signing**: Chains config in `infrastructure/tektonconfig.yaml`
   (x509 key signer, image signatures + PipelineRun provenance in OCI, TaskRun
   attestations off, in-toto/SLSA v0.2, transparency off), applied live
   (first apply needs --force-conflicts). Key generated from the operator's own
@@ -124,8 +124,34 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
     controls pass. On the bare-TaskRun image: signature verifies, provenance
     FAILS (correct). 8 settings/custody checks + 3 image checks.
   - Provenance has no namespace field (only spoofable Results annotations), so
-    a same-named pipeline elsewhere would pass. TODO: RBAC/VAP limiting who
-    can create Pipelines/Tasks/PipelineRuns; StackRox "trusted signers"
+    a same-named pipeline elsewhere would pass.
+  - [x] Pipeline identity closed (`admission-pipelines.yaml`, the
+    install-time Group `clavis-release-admins`, resolver block in
+    `tektonconfig.yaml`, `verify-pipeline-identity.sh` 33/33 live; every rule
+    mutation-tested by applying a weakened copy, each caught by its own check).
+    A dual review added: namespace-controller/GC deletes allowed (namespace
+    removal would hang), owner references and finalizers pinned, StepActions
+    covered, namespaces matched by kubernetes.io/metadata.name, run inputs
+    pinned (Central `central.stackrox.svc:443`, own-namespace registry, no
+    podTemplate/taskRunSpecs/foreign SA, high-side runs must name clavis-builder), label rule scoped to clavis runs, an
+    UPDATE rule on the label, and the Group moved out of the kustomization.
+    Findings: (1) the `pipeline` SA holds `edit` in `clavis`, so a run could
+    rewrite its own Pipeline, Tasks or Build; only clavis-release-admins / Argo
+    CD write them now. (2) An inline-spec PipelineRun gets tekton.dev/pipeline =
+    its own name, so a run named clavis-java-build anywhere spoofed the label.
+    (3) A resolver run takes the label from the fetched document and Chains
+    records no configSource (live: a cluster-resolver and a local run gave
+    identical attestations), so git/hub/bundles/http resolvers are off and the
+    cluster resolver cannot read from the clavis namespaces (live probes:
+    "enable-git-resolver feature flag not true", "blocked"). (4) Applying a
+    second TektonConfig manifest server-side under the same field manager
+    dropped every spec.chain field (taskrun storage reverted to oci); fixed by
+    one TektonConfig file owning both blocks, Chains re-verified with the
+    signing key. (5) A new Group member reached the OAuth identity after ~80 s.
+  - For the StackRox phase: admission now requires `central-endpoint` =
+    `central.stackrox.svc:443`; the scan-gate task verifies TLS, so roxctl needs
+    Central's CA (mount it, or pass `--ca`). If Central lands elsewhere, change
+    the policy and the demo default together. StackRox "trusted signers"
     admission checks signatures only, so deploy-time admission also needs a
     provenance-aware check (decide in the StackRox phase: e.g. a VAP-backed
     or policy-controller check on the attestation).
@@ -141,6 +167,9 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
   (fixable-CVE build gate, trusted-signers admission); image-integration; prove
   the gate fails a vulnerable image and admission blocks an unsigned one.
 - [ ] **Delivery and observability**: Argo AppProject + Application (by digest);
+  a dedicated AppProject limited to the clavis repos and namespaces (the
+  admission exemption trusts the default instance's application controller),
+  `ServerSideApply=true` on any Application that syncs `infrastructure/`;
   Rollouts canary promote + rollback; in-cluster OTel collector +
   grafana/otel-lgtm + edge-TLS Routes.
 - [ ] **Air-gap Python lane**: first on-cluster BuildRun. Mirror the approved
@@ -158,6 +187,13 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
 - [ ] Fix the cluster-dependent items in the umbrella repo's
   crc5-bringup-checklist as each is exercised.
 - [ ] Fill chapters 12-16 and the workshop modules with captured output.
+- [ ] **Walkthrough demo, end to end (final deliverable, with the deck).** The
+  six scripted steps in the umbrella repo's `demo/` and the presenter guide map
+  to the deck's closing section. They were written ahead of the delivery layer;
+  once the phases above are live, run all six on CRC, fix what breaks, capture
+  the output into the demo pages, then rebuild the deck so its demo section
+  matches what ran. Steps 2, 3 and 6 start runs with the in-cluster Central
+  that admission requires; the laptop-side `roxctl` calls keep the Route.
 
 ## Gaps found in the lanes
 
