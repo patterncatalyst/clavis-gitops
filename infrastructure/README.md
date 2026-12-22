@@ -19,9 +19,9 @@ infrastructure/verify-signing.sh     # after the signing key exists; add an imag
 | `networkpolicy-highside.yaml` | Denies all egress from `clavis-highside` except same-namespace, DNS, the internal registry, StackRox Central and the Kubernetes API |
 | `networkpolicy-highside-ingress.yaml` | Denies ingress to `clavis-highside` except from the same namespace, and lets the router reach only the mirror pod |
 | `admission-highside.yaml` | Admission policies: a high-side BuildRun names a Build, runs as `clavis-builder` and overrides nothing; a high-side Build uses the gated `buildah-airgap` strategy |
-| `admission-pipelines.yaml` | Admission policies: in the clavis namespaces only `clavis-release-admins`, `system:masters` or Argo CD write Pipelines, Tasks, StepActions, Builds and BuildStrategies; `clavis-*` Pipeline names are reserved for those namespaces; a run of a `clavis-*` pipeline must be in one, reference the Pipeline by name, use the cluster's Central and registry, and override no pod template, task spec or ServiceAccount |
+| `admission-pipelines.yaml` | Admission policies: in the clavis namespaces only `clavis-release-admins`, `system:masters` or Argo CD write Pipelines, Tasks, StepActions, Builds and BuildStrategies; `clavis-*` Pipeline names are reserved for those namespaces; a run of a `clavis-*` pipeline must be in one, reference the Pipeline by name, use the cluster's Central and registry, and override no pod template, task spec, `managedBy` or ServiceAccount; no run may resolve a Pipeline out of a clavis namespace |
 | `tektonconfig.yaml` | TektonConfig settings, applied server-side so only these fields are owned here. Chains: cosign key signer (x509), image signatures and PipelineRun provenance stored in the OCI registry, no TaskRun attestations, no transparency log. Resolvers: git, hub, bundles and http off for the whole cluster; the cluster resolver may not read from the clavis namespaces. Keep every TektonConfig setting in this file: a second server-side apply under the same field manager drops the fields this one owns |
-| `verify-pipeline-identity.sh` | 33 checks: the release-admins Group has members (or equals `RELEASE_ADMINS`); server-side dry runs show the `pipeline` ServiceAccount cannot change, add or delete definitions or their owner references and finalizers while a release admin and the namespace controller can; a `clavis-*` Pipeline cannot be created elsewhere; a run cannot claim a `clavis-*` pipeline through an inline spec, a resolver, its name, a label or v1beta1, and cannot redirect the scan gate, the image push, its pods or its ServiceAccount, and a high-side run must name `clavis-builder`; a pending run cannot be relabelled; the live resolver settings are off and blocked |
+| `verify-pipeline-identity.sh` | 36 checks: the release-admins Group has members (or equals `RELEASE_ADMINS`); server-side dry runs show the `pipeline` ServiceAccount cannot change, add or delete definitions or their owner references and finalizers while a release admin and the namespace controller can; a `clavis-*` Pipeline cannot be created elsewhere; a run cannot claim a `clavis-*` pipeline through an inline spec, a resolver, its name, a label or v1beta1, and cannot redirect the scan gate, the image push, its pods, its controller (`managedBy`) or its ServiceAccount, and a high-side run must name `clavis-builder`; no run resolves a Pipeline from a clavis namespace; a pending run cannot be relabelled; the live resolver settings are off and blocked. Each denial must carry the message of the rule under test |
 | `verify-signing.sh` | 8 checks on the Chains settings, the key Secret (names only) and that build ServiceAccounts cannot get, list or watch it; given an image, 3 more: `cosign verify --key`, signed provenance from a PipelineRun of the gated pipeline in which the scan gate succeeded, and a throwaway key rejected. `--key <file>` verifies against a public key you hold |
 | `verify-airgap.sh` | 15 checks: probe pods show the high side reaches the mirror and the Kubernetes API but not the internet, the low side cannot reach the mirror, and the mirror refuses uploads; `clavis-builder` cannot change the NetworkPolicy or exec into pods; server-side dry runs show the admission policies deny a BuildRun override and an ungated Build. A pre-flight fails if the policy's apiserver IP does not match the cluster |
 
@@ -139,12 +139,13 @@ is only as trustworthy as the rules about who can produce it:
   check reads.
 - The same policy fixes the run's inputs that decide what "gated" means: the
   scan gate talks to `central.stackrox.svc:443`, the image goes to the run's own
-  namespace in the internal registry, and no pod template, per-task spec or
-  other ServiceAccount is allowed. Otherwise a run of the real Pipeline could
+  namespace in the internal registry, and no pod template, per-task spec,
+  `managedBy` controller or other ServiceAccount is allowed. Otherwise a run of the real Pipeline could
   send the scan to a Central that approves everything, and hand it the API
   token.
 - `tektonconfig.yaml`: the git, hub, bundles and http resolvers are off, and the
-  cluster resolver cannot read from the clavis namespaces. Admission cannot see
+  cluster resolver cannot read from the clavis namespaces. Admission also
+  refuses any run that asks a resolver for a clavis namespace, but it cannot see
   the name a resolver will fetch. The switch is cluster-wide, which suits a
   cluster dedicated to this supply chain. On a shared cluster other teams'
   remote pipelines would stop resolving; there, leave the resolvers on and

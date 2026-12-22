@@ -32,8 +32,9 @@
 #     sets) must run in a clavis namespace, reference the Pipeline by name with
 #     no inline spec and no resolver, send the scan gate to the cluster's own
 #     Central, push only to its namespace in the internal registry, and override
-#     no pod template, per-task spec or ServiceAccount other than the lane's
-#     build identity. Only the Tekton controller may change the label afterwards.
+#     no pod template, per-task spec, managedBy or ServiceAccount other than the
+#     lane's build identity. Only the Tekton controller may change the label
+#     afterwards, and no run may resolve a Pipeline out of a clavis namespace.
 # Remote resolvers can still label a run from a fetched document and Chains
 # records no configSource, so tektonconfig.yaml switches them off.
 # verify-pipeline-identity.sh checks all of it.
@@ -181,7 +182,7 @@ spec:
     - expression: "!variables.gated || variables.ns in ['clavis', 'clavis-highside']"
       message: "a PipelineRun of a clavis-* pipeline must run in a clavis build namespace"
     # A pipelineRef name rules out an inline pipelineSpec: Tekton rejects a run
-    # that sets both, and the CRD schema does not declare pipelineSpec for CEL.
+    # that sets both.
     - expression: >-
         !variables.gated ||
         (variables.refName != '' && !has(object.spec.pipelineRef.resolver))
@@ -200,9 +201,17 @@ spec:
       message: "a clavis-* pipeline pushes only to its own namespace in the internal registry"
     - expression: >-
         !variables.gated ||
-        (!has(object.spec.taskRunSpecs) &&
+        (!has(object.spec.taskRunSpecs) && !has(object.spec.managedBy) &&
          !(has(object.spec.taskRunTemplate) && has(object.spec.taskRunTemplate.podTemplate)))
-      message: "a PipelineRun of a clavis-* pipeline may not override the pod template or per-task specs"
+      message: "a PipelineRun of a clavis-* pipeline may not override the pod template or per-task specs, or hand the run to another controller (managedBy)"
+    # Second guard beside tektonconfig.yaml's blocked-namespaces: no run, under
+    # any name, may resolve a Pipeline out of a clavis namespace.
+    - expression: >-
+        !variables.create || !has(object.spec.pipelineRef) ||
+        !has(object.spec.pipelineRef.resolver) || !has(object.spec.pipelineRef.params) ||
+        object.spec.pipelineRef.params.all(p,
+          p.name != 'namespace' || !(dyn(p).value in ['clavis', 'clavis-highside']))
+      message: "a PipelineRun may not resolve a Pipeline from a clavis build namespace"
     # The high side must name clavis-builder: Tekton's defaulting webhook fills
     # an unset ServiceAccount with config-defaults' default-service-account
     # (`pipeline`, which holds edit there) before this policy runs. The

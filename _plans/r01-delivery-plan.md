@@ -127,7 +127,7 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
     a same-named pipeline elsewhere would pass.
   - [x] Pipeline identity closed (`admission-pipelines.yaml`, the
     install-time Group `clavis-release-admins`, resolver block in
-    `tektonconfig.yaml`, `verify-pipeline-identity.sh` 33/33 live; every rule
+    `tektonconfig.yaml`, `verify-pipeline-identity.sh` 36/36 live; every rule
     mutation-tested by applying a weakened copy, each caught by its own check).
     A dual review added: namespace-controller/GC deletes allowed (namespace
     removal would hang), owner references and finalizers pinned, StepActions
@@ -135,6 +135,10 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
     pinned (Central `central.stackrox.svc:443`, own-namespace registry, no
     podTemplate/taskRunSpecs/foreign SA, high-side runs must name clavis-builder), label rule scoped to clavis runs, an
     UPDATE rule on the label, and the Group moved out of the kustomization.
+    The delta re-review added: `managedBy` denied on gated runs, a VAP guard
+    against resolving from a clavis namespace (beside blocked-namespaces),
+    exact-message matching in the verify script (a denial by the wrong rule
+    now fails), and interrupt-safe probe cleanup by label.
     Findings: (1) the `pipeline` SA holds `edit` in `clavis`, so a run could
     rewrite its own Pipeline, Tasks or Build; only clavis-release-admins / Argo
     CD write them now. (2) An inline-spec PipelineRun gets tekton.dev/pipeline =
