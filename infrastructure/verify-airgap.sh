@@ -85,7 +85,8 @@ can_i() {
 admit() {
   local as=() out
   [[ $1 == - ]] || as=(--as="$1")
-  if out=$(printf '%s\n' "$2" | oc create --dry-run=server -n clavis-highside "${as[@]}" -o name -f - 2>&1); then
+  # ${as[@]+...} keeps an empty array legal under set -u on bash 3.2 (macOS).
+  if out=$(printf '%s\n' "$2" | oc create --dry-run=server -n clavis-highside ${as[@]+"${as[@]}"} -o name -f - 2>&1); then
     echo admitted
   elif [[ $out == *"ValidatingAdmissionPolicy 'clavis-highside-"* ]]; then
     echo denied
