@@ -4,8 +4,10 @@ Cluster scaffolding the two build lanes run on. Apply it after the operators:
 
 ```bash
 bootstrap/install-operators.sh
+oc adm groups new clavis-release-admins "$(oc whoami)"         # who may change a gated pipeline
 oc apply --server-side --force-conflicts -k infrastructure/   # Chains settings take over operator defaults
 infrastructure/verify-airgap.sh
+infrastructure/verify-pipeline-identity.sh
 infrastructure/verify-signing.sh     # after the signing key exists; add an image to verify it
 ```
 
@@ -17,7 +19,9 @@ infrastructure/verify-signing.sh     # after the signing key exists; add an imag
 | `networkpolicy-highside.yaml` | Denies all egress from `clavis-highside` except same-namespace, DNS, the internal registry, StackRox Central and the Kubernetes API |
 | `networkpolicy-highside-ingress.yaml` | Denies ingress to `clavis-highside` except from the same namespace, and lets the router reach only the mirror pod |
 | `admission-highside.yaml` | Admission policies: a high-side BuildRun names a Build, runs as `clavis-builder` and overrides nothing; a high-side Build uses the gated `buildah-airgap` strategy |
-| `tektonconfig-chains.yaml` | Tekton Chains settings, applied server-side so only `spec.chain` is owned here: cosign key signer (x509), image signatures and PipelineRun provenance stored in the OCI registry, no TaskRun attestations, no transparency log |
+| `admission-pipelines.yaml` | Admission policies: in the clavis namespaces only `clavis-release-admins`, `system:masters` or Argo CD write Pipelines, Tasks, StepActions, Builds and BuildStrategies; `clavis-*` Pipeline names are reserved for those namespaces; a run of a `clavis-*` pipeline must be in one, reference the Pipeline by name, use the cluster's Central and registry, and override no pod template, task spec, `managedBy` or ServiceAccount; no run may resolve a Pipeline out of a clavis namespace |
+| `tektonconfig.yaml` | TektonConfig settings, applied server-side so only these fields are owned here. Chains: cosign key signer (x509), image signatures and PipelineRun provenance stored in the OCI registry, no TaskRun attestations, no transparency log. Resolvers: git, hub, bundles and http off for the whole cluster; the cluster resolver may not read from the clavis namespaces. Keep every TektonConfig setting in this file: a second server-side apply under the same field manager drops the fields this one owns |
+| `verify-pipeline-identity.sh` | 36 checks: the release-admins Group has members (or equals `RELEASE_ADMINS`); server-side dry runs show the `pipeline` ServiceAccount cannot change, add or delete definitions or their owner references and finalizers while a release admin and the namespace controller can; a `clavis-*` Pipeline cannot be created elsewhere; a run cannot claim a `clavis-*` pipeline through an inline spec, a resolver, its name, a label or v1beta1, and cannot redirect the scan gate, the image push, its pods, its controller (`managedBy`) or its ServiceAccount, and a high-side run must name `clavis-builder`; no run resolves a Pipeline from a clavis namespace; a pending run cannot be relabelled; the live resolver settings are off and blocked. Each denial must carry the message of the rule under test |
 | `verify-signing.sh` | 8 checks on the Chains settings, the key Secret (names only) and that build ServiceAccounts cannot get, list or watch it; given an image, 3 more: `cosign verify --key`, signed provenance from a PipelineRun of the gated pipeline in which the scan gate succeeded, and a throwaway key rejected. `--key <file>` verifies against a public key you hold |
 | `verify-airgap.sh` | 15 checks: probe pods show the high side reaches the mirror and the Kubernetes API but not the internet, the low side cannot reach the mirror, and the mirror refuses uploads; `clavis-builder` cannot change the NetworkPolicy or exec into pods; server-side dry runs show the admission policies deny a BuildRun override and an ungated Build. A pre-flight fails if the policy's apiserver IP does not match the cluster |
 
@@ -120,5 +124,54 @@ the cluster, whatever namespace it runs in. A valid signature therefore means
 some run named the image, not that it passed the scan gate. The PipelineRun
 provenance, signed with the same key, records the pipeline name and every
 task's status, and `verify-signing.sh` checks it. It does not record the
-namespace, so limit who may create Pipelines, Tasks and PipelineRuns, and make
-deploy-time admission check the provenance rather than only the signature.
+namespace, or where a remotely resolved Pipeline came from (a run through the
+cluster resolver and a local run produced identical attestations), so the name
+is only as trustworthy as the rules about who can produce it:
+
+- `admission-pipelines.yaml`: only members of `clavis-release-admins` (or
+  `system:masters`, or Argo CD) change a Pipeline, Task, StepAction, Build or
+  BuildStrategy in the clavis namespaces. The `pipeline` ServiceAccount every
+  run uses holds `edit` there and could otherwise rewrite the gate it runs. A
+  `clavis-*` Pipeline cannot exist elsewhere, and a run carrying a `clavis-*`
+  pipeline name must reference the real Pipeline by name. Tekton names an
+  inline-spec run's pipeline after the run itself, so a run named
+  `clavis-java-build` in any namespace would otherwise carry the label the
+  check reads.
+- The same policy fixes the run's inputs that decide what "gated" means: the
+  scan gate talks to `central.stackrox.svc:443`, the image goes to the run's own
+  namespace in the internal registry, and no pod template, per-task spec,
+  `managedBy` controller or other ServiceAccount is allowed. Otherwise a run of the real Pipeline could
+  send the scan to a Central that approves everything, and hand it the API
+  token.
+- `tektonconfig.yaml`: the git, hub, bundles and http resolvers are off, and the
+  cluster resolver cannot read from the clavis namespaces. Admission also
+  refuses any run that asks a resolver for a clavis namespace, but it cannot see
+  the name a resolver will fetch. The switch is cluster-wide, which suits a
+  cluster dedicated to this supply chain. On a shared cluster other teams'
+  remote pipelines would stop resolving; there, leave the resolvers on and
+  accept that the label can be claimed through them.
+
+The clavis namespaces are matched by `kubernetes.io/metadata.name`, which the
+apiserver sets, not by a label someone could add to their own namespace. After
+creation, the `tekton.dev/pipeline` label is held by Tekton's own webhook
+(immutable once set) and by the policy, which lets only the Tekton controller
+change it.
+
+The Group is created at install time rather than kept here: who may change the
+gate is a site decision, and an apply would reset a list kept in the
+repository. Add release owners with `oc adm groups add-users
+clavis-release-admins <user>`, and keep the list short. Membership reaches an
+OAuth token's identity only after the authenticator's cache refreshes: on
+OpenShift Local a new member waited about 80 seconds before a write was
+admitted. On a cluster where the bootstrap admin signs in as `kube:admin`, add
+real named users instead.
+
+When Argo CD later syncs this directory, give the Application
+`ServerSideApply=true` so it shares field ownership with the operator, and put
+it in an AppProject limited to this repository and the clavis namespaces. The
+exemption trusts the default instance's application controller, so anyone who
+can create Applications in `openshift-gitops` under the default AppProject
+could deploy definitions as that identity.
+
+Deploy-time admission still has to check the provenance rather than only the
+signature; that is decided with the StackRox policies.

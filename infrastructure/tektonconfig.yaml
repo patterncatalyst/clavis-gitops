@@ -1,0 +1,82 @@
+# TektonConfig settings this repository owns: Chains signing (spec.chain) and
+# remote resolution (spec.pipeline resolver fields).
+#
+# Tekton Chains: key-based cosign signing, image signatures and PipelineRun
+# provenance stored in the OCI registry next to the image, no transparency log.
+#
+# Values are pinned so a default changing in a later operator release cannot
+# switch signing mode unnoticed. Apply with server-side apply: this file owns
+# spec.chain and the resolver fields below, and the operator keeps the rest of
+# the TektonConfig. The first apply needs --force-conflicts, because the
+# operator wrote the TaskRun defaults this file turns off. Keep every
+# TektonConfig setting in this one file: a second server-side apply under the
+# same field manager would drop the fields this file owns.
+#
+# - x509 signer: Chains signs with the cosign key pair in the Secret
+#   openshift-pipelines/signing-secrets (cosign.key, cosign.password,
+#   cosign.pub). No Secret value is in this repository; create it from your own
+#   shell with `cosign generate-key-pair k8s://openshift-pipelines/signing-secrets`.
+# - TaskRun attestations off (taskrun storage and signer empty). Provenance is
+#   written for PipelineRuns only, so it names the pipeline and the result of
+#   every task in it.
+# - transparency.enabled false: keyless signing and Rekor need a public
+#   transparency log, which an air-gapped cluster cannot reach.
+# - in-toto format: the provenance predicate is SLSA v0.2.
+#
+# Trust model: Chains signs the image named in the results of ANY TaskRun or
+# PipelineRun on the cluster, and turning off TaskRun attestations does not
+# stop TaskRun image signatures. A signature therefore means "some run named
+# this image", not "this image passed the scan gate". Consumers must check the
+# provenance (see verify-signing.sh). The provenance records the pipeline
+# name but not its namespace, so admission-pipelines.yaml limits who can define
+# the gated pipeline and where a run may carry its name.
+#
+# Remote resolution of Pipelines and Tasks, closed for the clavis trust model.
+#
+# A PipelineRun whose pipelineRef uses a resolver gets the tekton.dev/pipeline
+# label from the fetched document's name, and the Chains provenance records that
+# label and nothing about where the document came from (tested live: a cluster
+# resolver run and a local run produced identical attestations, configSource {}).
+# So a git, hub, http or bundle resolver could fetch a document named
+# clavis-java-build, with the gate tasks reduced to `true`, from any namespace,
+# and its provenance would pass verify-signing.sh. Admission cannot see the name
+# a resolver will fetch, so the resolvers are switched off here:
+#
+# - git, hub, bundles and http resolvers off. They fetch definitions from outside
+#   the cluster at run time, which an air-gapped build should not do anyway;
+#   neither lane uses them.
+# - The cluster resolver stays on for other namespaces but may not resolve from
+#   the clavis namespaces, so the real definitions cannot be run elsewhere under
+#   other parameters. A clavis-* Pipeline cannot exist outside those namespaces
+#   (admission-pipelines.yaml), so it cannot fetch one from anywhere else either.
+#
+# verify-pipeline-identity.sh checks the live resolver settings.
+apiVersion: operator.tekton.dev/v1alpha1
+kind: TektonConfig
+metadata:
+  name: config
+spec:
+  chain:
+    disabled: false
+    artifacts.oci.format: simplesigning
+    artifacts.oci.storage: oci
+    artifacts.oci.signer: x509
+    artifacts.taskrun.format: in-toto
+    artifacts.taskrun.storage: ""
+    artifacts.taskrun.signer: ""
+    artifacts.pipelinerun.format: in-toto
+    artifacts.pipelinerun.storage: oci
+    artifacts.pipelinerun.signer: x509
+    transparency.enabled: "false"
+  pipeline:
+    enable-git-resolver: false
+    enable-hub-resolver: false
+    enable-bundles-resolver: false
+    enable-cluster-resolver: true
+    cluster-resolver-config:
+      blocked-namespaces: "clavis,clavis-highside"
+    options:
+      configMaps:
+        resolvers-feature-flags:
+          data:
+            enable-http-resolver: "false"
