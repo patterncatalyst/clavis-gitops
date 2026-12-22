@@ -19,8 +19,11 @@ oc apply -k tools/                      # namespace clavis-tools, builder and pu
 tools/build-tools.sh <commit-sha>       # all three; or name some: ... <sha> syft oras
 ```
 
-Status: built and smoke-tested; the tasks and the PyPI mirror still name the
-upstream images until their digests are pinned here.
+The SBOM tasks in both lanes and `infrastructure/pypi-mirror.yaml` name these
+images by digest. Renovate cannot see the internal registry, so a version bump
+is a Containerfile change, a rebuild, and a new digest in four places: the
+`syft-image` and `oras-image` defaults in clavis-java, the syft step in
+clavis-python, and the PyPI mirror.
 
 `build-tools.sh` creates one Shipwright BuildRun per tool with the
 `clavis-buildah` strategy (from clavis-java), building `tools/<name>` at the

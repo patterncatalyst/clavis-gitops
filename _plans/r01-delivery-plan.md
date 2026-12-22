@@ -266,6 +266,22 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
   `clavis-builder`.
 - [x] Lane `ubi10/ubi-minimal:10.3` digest pin was behind; bumped.
 - [x] All Containerfile base pins bumped (see Signing).
+- [x] Tool images pinned (2026-12-22): syft/oras/pypiserver from `tools/` at
+  7b9cbd7, Red Hat ose-cli 4.22 and roxctl 5.0.2 by index digest. Java run
+  7mlv8 green and signed with all of them; pypi-mirror rolled out on UBI.
+- [ ] Renovate: regex managers for the `tools/*/Containerfile` ARG versions and
+  checksums and `ARG UBI_MINIMAL`; a manager for the registry.redhat.io digests
+  in both lanes' tasks; exclude `image-registry.*` from the Tekton image regex.
+- [ ] Provenance for tool images: sign or attest the `tools-builder` BuildRuns
+  and verify before a digest may be pinned.
+- [ ] `verify-tools.sh` preflight: every pinned tool digest exists in
+  clavis-tools (a fresh cluster has none until build-tools.sh runs).
+- [ ] Air gap: an ImageDigestMirrorSet for the registry.redhat.io tool images.
+- [ ] Python scan-gate: the same `roxctl version` check as Java (needs a
+  script step). `ROXCTL_EXPECTED` sits next to the image digest in the Java
+  task; bump both together (Renovate group or a CI check).
+- [ ] Demos: `|| true` after `--showlog` in the negative run in case a newer
+  tkn starts exiting non-zero on a failed run.
 
 ## Resource watch (top risk)
 

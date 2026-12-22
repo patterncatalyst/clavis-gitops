@@ -41,12 +41,10 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: pypiserver
-          # pypiserver v2.4.3 (latest stable, 2026-11-08), pinned by digest.
-          # A disconnected cluster serves this from its internal registry.
-          image: docker.io/pypiserver/pypiserver:v2.4.3@sha256:038126afe344248e83f938c1fd889a064c683322074373636821099a721f1fcf
-          # Bypass the image entrypoint (it expects to start as root) so the
-          # pod runs under restricted-v2 with an arbitrary UID.
-          command: ["pypi-server"]
+          # pypiserver 2.4.3 on UBI 10 Python 3.14, built from tools/pypiserver
+          # and pinned by digest. Its entrypoint is pypi-server and it runs as
+          # a non-root UID, so restricted-v2 needs no override.
+          image: image-registry.openshift-image-registry.svc:5000/clavis-tools/pypiserver@sha256:6840e05fdd3a4335b8396f71e10d181662103ba4cc6b229103f3f5b3dad68105
           args: ["run", "--port", "8080", "--disable-fallback", "/data/packages"]
           ports:
             - name: http
