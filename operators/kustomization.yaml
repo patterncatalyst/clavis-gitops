@@ -1,0 +1,11 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Pinned operator Subscriptions, installed with Manual approval. `oc apply -k`
+# creates the Subscriptions; the InstallPlans then need approving. Use
+# ../bootstrap/install-operators.sh, which applies each subscription-*.yaml in
+# turn and approves only the plans for the pinned CSVs. CI checks that this
+# resource list and the subscription-*.yaml files stay identical.
+resources:
+  - subscription-pipelines.yaml
+  - subscription-gitops.yaml
+  - subscription-rhacs.yaml

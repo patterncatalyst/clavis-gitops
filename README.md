@@ -6,7 +6,21 @@ clavis is a reference build for a FIPS OpenShift vulnerability-remediation suppl
 
 This repo is the delivery side of clavis. Both build repos, [clavis-java](https://github.com/patterncatalyst/clavis-java) and [clavis-python](https://github.com/patterncatalyst/clavis-python), are deployed from here.
 
-The full build plan is in [`clavis-gitops/_plans/r00-plan.md`](https://github.com/patterncatalyst/clavis-gitops/blob/main/_plans/r00-plan.md).
+## Layout
+
+| Path | Contents |
+|---|---|
+| [`operators/`](operators/) | Pinned operator Subscriptions (Manual approval) |
+| [`bootstrap/`](bootstrap/) | `install-operators.sh`, which approves only the pinned InstallPlans, and its offline test |
+| [`infrastructure/`](infrastructure/) | Namespaces, the high-side build identity, the in-cluster PyPI mirror, the high-side NetworkPolicies and admission policies, the Tekton Chains settings, `verify-airgap.sh` and `verify-signing.sh` |
+
+Bring-up on OpenShift Local:
+
+```bash
+bootstrap/install-operators.sh
+oc apply --server-side --force-conflicts -k infrastructure/
+infrastructure/verify-airgap.sh
+```
 
 ## Pinned versions
 

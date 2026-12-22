@@ -1,0 +1,68 @@
+# The air gap, enforced. Every pod in clavis-highside is denied egress except
+# to the in-cluster services a high-side build needs.
+#
+# Pod images (step images, the mirror) are pulled by the kubelet on the node
+# and are not affected by this policy. Pulls made INSIDE a pod are: the buildah
+# step's FROM images and the Shipwright source clone. A high-side build
+# therefore needs its base images mirrored into the internal registry, a
+# registries.conf inside the step that maps the public names to it (node
+# mirror settings and ImageDigestMirrorSets do not reach buildah in a pod), and
+# its source in an in-cluster Git or a source bundle.
+#
+# Residual paths this policy does not close (documented, not tested):
+#   - DNS: cluster DNS resolves external names recursively, so a hostile step
+#     could tunnel data out in queries. Restrict the CoreDNS forwarders for a
+#     real high side.
+#   - Registry pull-through: the internal registry fetches upstream content for
+#     ImageStreams with referencePolicy Local (the `openshift` sample streams
+#     on CRC). The Python lane's build strategy builds with --pull=never from
+#     the approved images only; a disconnected cluster's registry has no upstream.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-egress-except-internal
+  namespace: clavis-highside
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+  egress:
+    # Same namespace: the PyPI mirror and pipeline pods.
+    - to:
+        - podSelector: {}
+    # Cluster DNS.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-dns
+      ports:
+        - protocol: UDP
+          port: 5353
+        - protocol: TCP
+          port: 5353
+    # Internal image registry (buildah push, syft pull).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: openshift-image-registry
+      ports:
+        - protocol: TCP
+          port: 5000
+    # StackRox Central (scan gate). Namespace created in the StackRox phase.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: stackrox
+      ports:
+        - protocol: TCP
+          port: 8443
+    # Kubernetes API (Tekton steps create and watch BuildRuns). The service
+    # VIP is DNAT'd to the host-network apiserver, which no namespace selector
+    # matches, so the rule names the apiserver endpoint IPs. 192.168.126.11 is
+    # the CRC node; on another cluster use the addresses from
+    #   oc get endpointslice -n default -l kubernetes.io/service-name=kubernetes
+    - to:
+        - ipBlock:
+            cidr: 192.168.126.11/32
+      ports:
+        - protocol: TCP
+          port: 6443

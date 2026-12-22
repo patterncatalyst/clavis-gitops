@@ -18,9 +18,27 @@ jobs:
           done
           jq -e . renovate.json >/dev/null
 
+  manifests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: shellcheck
+        run: shellcheck --severity=warning bootstrap/*.sh infrastructure/*.sh
+      - name: kustomize build
+        run: |
+          kubectl kustomize operators >/dev/null
+          kubectl kustomize infrastructure >/dev/null
+      - name: operators/ kustomization lists every Subscription manifest
+        run: |
+          diff <(ls operators/subscription-*.yaml | xargs -n1 basename | sort) \
+               <(yq '.resources[]' operators/kustomization.yaml | sort)
+      - name: InstallPlan approval gate (offline)
+        run: |
+          bootstrap/test-install-operators.sh
+
   ci-ok:
     if: always()
-    needs: [scaffold]
+    needs: [scaffold, manifests]
     runs-on: ubuntu-latest
     steps:
       - name: All needed jobs succeeded or were skipped

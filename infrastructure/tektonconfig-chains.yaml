@@ -1,0 +1,44 @@
+# Tekton Chains: key-based cosign signing, image signatures and PipelineRun
+# provenance stored in the OCI registry next to the image, no transparency log.
+#
+# Values are pinned so a default changing in a later operator release cannot
+# switch signing mode unnoticed. Apply with server-side apply: this file owns
+# only spec.chain and the operator keeps the rest of the TektonConfig. The
+# first apply needs --force-conflicts, because the operator wrote the TaskRun
+# defaults this file turns off.
+#
+# - x509 signer: Chains signs with the cosign key pair in the Secret
+#   openshift-pipelines/signing-secrets (cosign.key, cosign.password,
+#   cosign.pub). No Secret value is in this repository; create it from your own
+#   shell with `cosign generate-key-pair k8s://openshift-pipelines/signing-secrets`.
+# - TaskRun attestations off (taskrun storage and signer empty). Provenance is
+#   written for PipelineRuns only, so it names the pipeline and the result of
+#   every task in it.
+# - transparency.enabled false: keyless signing and Rekor need a public
+#   transparency log, which an air-gapped cluster cannot reach.
+# - in-toto format: the provenance predicate is SLSA v0.2.
+#
+# Trust model: Chains signs the image named in the results of ANY TaskRun or
+# PipelineRun on the cluster, and turning off TaskRun attestations does not
+# stop TaskRun image signatures. A signature therefore means "some run named
+# this image", not "this image passed the scan gate". Consumers must check the
+# provenance (see verify-signing.sh), and creating Pipelines, Tasks and
+# PipelineRuns must be limited to trusted identities, because the provenance
+# records the pipeline name but not its namespace.
+apiVersion: operator.tekton.dev/v1alpha1
+kind: TektonConfig
+metadata:
+  name: config
+spec:
+  chain:
+    disabled: false
+    artifacts.oci.format: simplesigning
+    artifacts.oci.storage: oci
+    artifacts.oci.signer: x509
+    artifacts.taskrun.format: in-toto
+    artifacts.taskrun.storage: ""
+    artifacts.taskrun.signer: ""
+    artifacts.pipelinerun.format: in-toto
+    artifacts.pipelinerun.storage: oci
+    artifacts.pipelinerun.signer: x509
+    transparency.enabled: "false"

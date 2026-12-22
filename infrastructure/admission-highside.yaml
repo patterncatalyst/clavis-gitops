@@ -1,0 +1,85 @@
+# Admission rules for builds in the high-side namespace.
+#
+# The base-image gate in the buildah-airgap strategy trusts the Build's
+# `approved-base-images`. A BuildRun can override Build parameters, env,
+# source, output and volumes, so without these rules anyone allowed to create
+# a BuildRun (the clavis-builder SA, a PipelineRun) could approve their own
+# base image or switch off the air-gap switches. These policies make the Build,
+# applied from this repository, the only place those values come from:
+#
+# - clavis-highside-buildrun-locked: a BuildRun names an existing Build, runs as
+#   clavis-builder, and sets nothing else apart from timeout, retention and the
+#   cancel state.
+# - clavis-highside-build-strategy: a Build uses the gated buildah-airgap
+#   ClusterBuildStrategy.
+#
+# matchPolicy Equivalent converts v1alpha1 requests to v1beta1 before the
+# expressions run. infrastructure/verify-airgap.sh checks both policies.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: clavis-highside-buildrun-locked
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Equivalent
+    resourceRules:
+      - apiGroups: ["shipwright.io"]
+        apiVersions: ["v1beta1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["buildruns"]
+  validations:
+    - expression: "has(object.spec.build.name) && !has(object.spec.build.spec)"
+      message: "a high-side BuildRun must reference a Build by name; inline build specs are not allowed"
+    - expression: "has(object.spec.serviceAccount) && object.spec.serviceAccount == 'clavis-builder'"
+      message: "a high-side BuildRun must run as the clavis-builder ServiceAccount"
+    - expression: >-
+        !has(object.spec.paramValues) && !has(object.spec.env) &&
+        !has(object.spec.source) && !has(object.spec.output) &&
+        !has(object.spec.volumes) && !has(object.spec.stepResources) &&
+        !has(object.spec.nodeSelector) && !has(object.spec.tolerations) &&
+        !has(object.spec.runtimeClassName) && !has(object.spec.schedulerName)
+      message: "a high-side BuildRun may not override the Build's parameters, env, source, output, volumes or scheduling"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: clavis-highside-buildrun-locked
+spec:
+  policyName: clavis-highside-buildrun-locked
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        clavis.patterncatalyst.io/side: high
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: clavis-highside-build-strategy
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Equivalent
+    resourceRules:
+      - apiGroups: ["shipwright.io"]
+        apiVersions: ["v1beta1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["builds"]
+  validations:
+    - expression: >-
+        has(object.spec.strategy.kind) && object.spec.strategy.kind == 'ClusterBuildStrategy' &&
+        object.spec.strategy.name == 'buildah-airgap'
+      message: "a high-side Build must use the buildah-airgap ClusterBuildStrategy"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: clavis-highside-build-strategy
+spec:
+  policyName: clavis-highside-build-strategy
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        clavis.patterncatalyst.io/side: high

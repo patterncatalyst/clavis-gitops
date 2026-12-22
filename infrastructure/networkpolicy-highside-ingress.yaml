@@ -1,0 +1,37 @@
+# Default-deny ingress for the high side. Only pods in clavis-highside and the
+# OpenShift router (for the mirror's browse Route) may connect in, so the low
+# side cannot read the curated wheelhouse or reach high-side pods directly.
+# Traffic from the node's host network (kubelet probes, and on CRC the
+# host-networked router) is always admitted by OVN-Kubernetes; the router rule
+# matters on clusters whose routers run in the pod network.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-ingress-except-internal
+  namespace: clavis-highside
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector: {}
+---
+# The router reaches only the mirror pod's port, for the browse Route.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-router-to-mirror
+  namespace: clavis-highside
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: pypi-mirror
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              policy-group.network.openshift.io/ingress: ""
+      ports:
+        - protocol: TCP
+          port: 8080

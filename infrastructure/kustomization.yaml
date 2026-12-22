@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Cluster scaffolding the two build lanes run on. Apply after ../operators/.
+# No Secret is defined here; see README.md for how each one is created.
+resources:
+  - namespaces.yaml
+  - rbac-highside.yaml
+  - pypi-mirror.yaml
+  - networkpolicy-highside.yaml
+  - networkpolicy-highside-ingress.yaml
+  - admission-highside.yaml
+  - tektonconfig-chains.yaml
