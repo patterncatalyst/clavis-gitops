@@ -9,6 +9,8 @@ kind: Kustomization
 resources:
   - namespaces.yaml
   - rbac-highside.yaml
+  - rbac-apps.yaml
+  - rbac-registry.yaml
   - pypi-mirror.yaml
   - networkpolicy-highside.yaml
   - networkpolicy-highside-ingress.yaml

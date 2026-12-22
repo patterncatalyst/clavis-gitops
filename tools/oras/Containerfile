@@ -1,0 +1,23 @@
+# ORAS on UBI: the upstream release binary, checksum-verified, on ubi-minimal.
+# The pipeline's SBOM step runs a /bin/sh script around `oras push`.
+# Bump ORAS_VERSION and ORAS_SHA256 together, from the release's
+# oras_<version>_checksums.txt.
+ARG UBI_MINIMAL=registry.access.redhat.com/ubi10/ubi-minimal:10.3@sha256:370f1ad9dd0476c032fd13e8d62804ae1d076721300eaa28146ca4c9a9fe0686
+
+FROM ${UBI_MINIMAL} AS fetch
+# linux_amd64 only: OpenShift Local on x86_64. An arm64 cluster needs the
+# linux_arm64 archive and its checksum.
+ARG ORAS_VERSION=1.5.0
+ARG ORAS_SHA256=a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6
+RUN microdnf -y install --setopt=install_weak_deps=0 tar gzip && microdnf clean all
+RUN curl -fsSL --proto '=https' --proto-redir '=https' -o /tmp/oras.tar.gz \
+      "https://github.com/oras-project/oras/releases/download/v${ORAS_VERSION}/oras_${ORAS_VERSION}_linux_amd64.tar.gz" \
+ && echo "${ORAS_SHA256}  /tmp/oras.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/oras.tar.gz -C /usr/local/bin oras \
+ && /usr/local/bin/oras version
+
+FROM ${UBI_MINIMAL}
+RUN microdnf -y upgrade --refresh --setopt=install_weak_deps=0 && microdnf clean all
+COPY --from=fetch /usr/local/bin/oras /usr/local/bin/oras
+USER 65532
+ENTRYPOINT ["/usr/local/bin/oras"]

@@ -1,0 +1,8 @@
+# pypiserver and its runtime dependencies on Python 3.14, every wheel pinned by
+# hash. Installed with --require-hashes --only-binary=:all: --no-deps, so pip
+# installs exactly this list and nothing it resolves on its own.
+pypiserver==2.4.3 --hash=sha256:4ce26b6936f80c2b5c685df742dd268ff5ceeef9a3a724c281b0924afccfa806
+defusedxml==0.7.1 --hash=sha256:a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61
+legacy-cgi==2.6.4 --hash=sha256:7e235ce58bf1e25d1fc9b2d299015e4e2cd37305eccafec1e6bac3fc04b878cd
+packaging==26.4 --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2
+pip==26.3.1 --hash=sha256:5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb

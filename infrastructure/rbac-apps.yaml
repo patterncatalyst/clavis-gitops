@@ -1,0 +1,30 @@
+# clavis-apps runs what the build namespaces push: its ServiceAccounts may pull
+# (and only pull) from the clavis and clavis-highside image streams. StackRox
+# uses the same namespace pull secret to read the image's cosign signature.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: clavis-apps-image-puller
+  namespace: clavis
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:image-puller
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: system:serviceaccounts:clavis-apps
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: clavis-apps-image-puller
+  namespace: clavis-highside
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:image-puller
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: system:serviceaccounts:clavis-apps

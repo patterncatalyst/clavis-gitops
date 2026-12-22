@@ -3,9 +3,11 @@
 Cluster scaffolding the two build lanes run on. Apply it after the operators:
 
 ```bash
+oc apply --server-side -f stackrox/admission-rhacs.yaml     # before the RHACS operator, see stackrox/README.md
 bootstrap/install-operators.sh
 oc adm groups new clavis-release-admins "$(oc whoami)"         # who may change a gated pipeline
 oc apply --server-side --force-conflicts -k infrastructure/   # Chains settings take over operator defaults
+infrastructure/registry-auth.sh       # registry credentials for the SBOM push
 infrastructure/verify-airgap.sh
 infrastructure/verify-pipeline-identity.sh
 infrastructure/verify-signing.sh     # after the signing key exists; add an image to verify it
@@ -13,7 +15,9 @@ infrastructure/verify-signing.sh     # after the signing key exists; add an imag
 
 | File | What it creates |
 |---|---|
-| `namespaces.yaml` | `clavis` (low side, Java lane) and `clavis-highside` (high side, Python lane) |
+| `namespaces.yaml` | `clavis` (low side, Java lane), `clavis-highside` (high side, Python lane) and `clavis-apps` (delivery: only images signed by the Chains key are admitted, see `stackrox/`) |
+| `rbac-apps.yaml` | `clavis-apps` ServiceAccounts may pull from the two build namespaces' image streams (`system:image-puller`), which StackRox also uses to read signatures. The grant is to the namespace's ServiceAccount group: pull is the least a workload needs, and the signer policy, not the pull right, decides what runs |
+| `rbac-registry.yaml` | ServiceAccount `clavis-registry` in `clavis`, holding only `system:image-builder`: the identity behind the Java lane's registry credential |
 | `rbac-highside.yaml` | `clavis-builder`, the least-privilege ServiceAccount high-side PipelineRuns and BuildRuns run as (see below) |
 | `pypi-mirror.yaml` | pypiserver serving a curated wheelhouse from a PVC, with a Service and an edge-TLS Route |
 | `networkpolicy-highside.yaml` | Denies all egress from `clavis-highside` except same-namespace, DNS, the internal registry, StackRox Central and the Kubernetes API |
@@ -21,6 +25,7 @@ infrastructure/verify-signing.sh     # after the signing key exists; add an imag
 | `admission-highside.yaml` | Admission policies: a high-side BuildRun names a Build, runs as `clavis-builder` and overrides nothing; a high-side Build uses the gated `buildah-airgap` strategy |
 | `admission-pipelines.yaml` | Admission policies: in the clavis namespaces only `clavis-release-admins`, `system:masters` or Argo CD write Pipelines, Tasks, StepActions, Builds and BuildStrategies; `clavis-*` Pipeline names are reserved for those namespaces; a run of a `clavis-*` pipeline must be in one, reference the Pipeline by name, use the cluster's Central and registry, and override no pod template, task spec, `managedBy` or ServiceAccount; no run may resolve a Pipeline out of a clavis namespace |
 | `tektonconfig.yaml` | TektonConfig settings, applied server-side so only these fields are owned here. Chains: cosign key signer (x509), image signatures and PipelineRun provenance stored in the OCI registry, no TaskRun attestations, no transparency log. Resolvers: git, hub, bundles and http off for the whole cluster; the cluster resolver may not read from the clavis namespaces. Keep every TektonConfig setting in this file: a second server-side apply under the same field manager drops the fields this one owns |
+| `registry-auth.sh` | Secret `clavis-registry-auth` in each build namespace: a bound token for a registry-scoped ServiceAccount (`clavis-registry` in `clavis`, `clavis-builder` in `clavis-highside`), 7 days by default (`REGISTRY_TOKEN_DAYS`), as `.dockerconfigjson` and `config.json`, so syft can read the image and oras can push the SBOM. The expiry is in annotation `clavis.patterncatalyst.io/expires`. Re-run to rotate; deleting the ServiceAccount revokes a token early |
 | `verify-pipeline-identity.sh` | 36 checks: the release-admins Group has members (or equals `RELEASE_ADMINS`); server-side dry runs show the `pipeline` ServiceAccount cannot change, add or delete definitions or their owner references and finalizers while a release admin and the namespace controller can; a `clavis-*` Pipeline cannot be created elsewhere; a run cannot claim a `clavis-*` pipeline through an inline spec, a resolver, its name, a label or v1beta1, and cannot redirect the scan gate, the image push, its pods, its controller (`managedBy`) or its ServiceAccount, and a high-side run must name `clavis-builder`; no run resolves a Pipeline from a clavis namespace; a pending run cannot be relabelled; the live resolver settings are off and blocked. Each denial must carry the message of the rule under test |
 | `verify-signing.sh` | 8 checks on the Chains settings, the key Secret (names only) and that build ServiceAccounts cannot get, list or watch it; given an image, 3 more: `cosign verify --key`, signed provenance from a PipelineRun of the gated pipeline in which the scan gate succeeded, and a throwaway key rejected. `--key <file>` verifies against a public key you hold |
 | `verify-airgap.sh` | 15 checks: probe pods show the high side reaches the mirror and the Kubernetes API but not the internet, the low side cannot reach the mirror, and the mirror refuses uploads; `clavis-builder` cannot change the NetworkPolicy or exec into pods; server-side dry runs show the admission policies deny a BuildRun override and an ungated Build. A pre-flight fails if the policy's apiserver IP does not match the cluster |
@@ -100,10 +105,8 @@ shell in the step that produces its value:
 | Secret | Namespace | Created by |
 |---|---|---|
 | `signing-secrets` | `openshift-pipelines` | `cosign generate-key-pair k8s://openshift-pipelines/signing-secrets` when Tekton Chains is configured |
-| `stackrox-roxctl-token` (key `token`) | each lane namespace | an API token generated in StackRox Central with image-check permission |
-
-A registry pull/push Secret is needed only if an external registry replaces the
-built-in one.
+| `stackrox-roxctl-token` (key `token`) | each lane namespace | `stackrox/bootstrap.sh`: one Central API token per lane, "Continuous Integration" role, 90 days |
+| `clavis-registry-auth` | each lane namespace | `infrastructure/registry-auth.sh`: a bound ServiceAccount token for the internal registry, 7 days |
 
 The Pipelines operator creates `signing-secrets` empty, and cosign fills it in.
 cosign prompts for a password that encrypts the private key; keep it in your

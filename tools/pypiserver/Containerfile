@@ -1,0 +1,19 @@
+# pypiserver on UBI: hash-pinned wheels in a venv on the same Python 3.14 base
+# the Python lane runs on. All five wheels are pure Python; nothing is
+# compiled and no crypto library is bundled.
+FROM registry.access.redhat.com/ubi10/python-314-minimal@sha256:a855d75519bd86810b7ae14b12002388e300c14902a9355cac77dacfbd9635b7
+
+USER 0
+RUN microdnf -y upgrade --refresh --setopt=install_weak_deps=0 && microdnf clean all
+COPY requirements.txt /tmp/requirements.txt
+RUN python3 -m venv /opt/pypiserver \
+ && /opt/pypiserver/bin/python -m pip install --no-cache-dir --disable-pip-version-check \
+      --require-hashes --only-binary=:all: --no-deps -r /tmp/requirements.txt \
+ && rm /tmp/requirements.txt \
+ && /opt/pypiserver/bin/pypi-server --version
+
+ENV PATH="/opt/pypiserver/bin:$PATH"
+USER 1001
+EXPOSE 8080
+# The Deployment supplies `run --port 8080 --disable-fallback /data/packages`.
+ENTRYPOINT ["pypi-server"]

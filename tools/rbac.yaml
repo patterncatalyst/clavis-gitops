@@ -1,0 +1,65 @@
+# Namespace and identities for the pipeline tool images (syft, oras,
+# pypiserver), built from tools/<name>/Containerfile into this namespace's
+# image streams. A disconnected site mirrors the same images into its internal
+# registry; here the cluster builds them itself.
+#   tools-builder        runs the BuildRuns: buildah under pipelines-scc,
+#                        push to this namespace only
+#   both build lanes     pull only (system:image-puller), so a task can run a
+#                        tool image but not replace it
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: clavis-tools
+  labels:
+    clavis.patterncatalyst.io/side: tools
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tools-builder
+  namespace: clavis-tools
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tools-builder-scc
+  namespace: clavis-tools
+subjects:
+  - kind: ServiceAccount
+    name: tools-builder
+    namespace: clavis-tools
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: pipelines-scc-clusterrole
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tools-builder-image-push
+  namespace: clavis-tools
+subjects:
+  - kind: ServiceAccount
+    name: tools-builder
+    namespace: clavis-tools
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:image-builder
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: build-lanes-image-puller
+  namespace: clavis-tools
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: system:serviceaccounts:clavis
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: system:serviceaccounts:clavis-highside
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:image-puller

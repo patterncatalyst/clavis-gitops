@@ -1,0 +1,31 @@
+# Deploy gate: in clavis-apps, admit only images whose cosign signature
+# verifies against the Tekton Chains public key (signature integration
+# clavis-chains). A template, not part of the kustomization: Central names a
+# signature integration only by the ID it generates, so bootstrap.sh creates
+# the integration and applies this file with SIGNATURE_INTEGRATION_ID filled in.
+# With admission enforcement on (secured-cluster.yaml), the admission controller
+# turns SCALE_TO_ZERO_ENFORCEMENT into a refusal on create and update, so an
+# unsigned workload is never scheduled. A signature says Chains signed the
+# digest, not that the scan gate passed: verify-signing.sh checks the
+# provenance for that.
+apiVersion: config.stackrox.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: clavis-trusted-signer
+  namespace: stackrox
+spec:
+  policyName: "clavis: image not signed by the Chains key"
+  description: "A workload in clavis-apps runs an image without a signature from the Tekton Chains key."
+  rationale: "Only images built and signed by the clavis pipelines may run in the delivery namespace."
+  remediation: "Deploy the image by the digest the pipeline signed."
+  categories: ["Supply Chain Security"]
+  severity: CRITICAL_SEVERITY
+  lifecycleStages: [DEPLOY]
+  enforcementActions: [SCALE_TO_ZERO_ENFORCEMENT]
+  scope:
+    - namespace: "^clavis-apps$"
+  policySections:
+    - sectionName: chains-signature
+      policyGroups:
+        - fieldName: Image Signature Verified By
+          values: [{value: "${SIGNATURE_INTEGRATION_ID}"}]

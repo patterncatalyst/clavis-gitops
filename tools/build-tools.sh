@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Build the pipeline tool images (syft, oras, pypiserver) in-cluster with
+# Shipwright, from tools/<name>/Containerfile at one commit of this repository,
+# and print the digest of each. Pin the tasks and the PyPI mirror to those
+# digests; nothing references the tags.
+#
+# Usage: tools/build-tools.sh <commit-sha> [tool...]   (default: all three)
+# The commit must be the one checked out here, so the Containerfiles you
+# reviewed are the ones the cluster builds, and it must be pushed to the
+# repository below.
+# Needs oc logged in with rights in clavis-tools, `oc apply -k tools/` done,
+# the clavis-buildah ClusterBuildStrategy (clavis-java/shipwright/), git and jq.
+set -euo pipefail
+
+NS="clavis-tools"
+SA="tools-builder"
+GIT_URL=https://github.com/patterncatalyst/clavis-gitops
+REGISTRY=image-registry.openshift-image-registry.svc:5000
+ALL_TOOLS=(syft oras pypiserver)
+TIMEOUT_SECONDS=1200
+
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 2; }
+for c in oc jq git; do command -v "$c" >/dev/null || die "$c is required"; done
+oc whoami >/dev/null || die "oc is not logged in"
+
+rev=${1:-}
+[[ $rev =~ ^[0-9a-f]{40}$ ]] || die "usage: $0 <40-hex commit sha> [tool...]"
+shift
+here=$(git -C "$(dirname "$0")" rev-parse HEAD)
+[[ $here == "$rev" ]] || die "checked-out commit is $here, not $rev; build what you reviewed"
+git -C "$(dirname "$0")" diff --quiet HEAD -- . || die "tools/ has uncommitted changes; commit and push them first"
+tools=("${ALL_TOOLS[@]}")
+if [[ $# -gt 0 ]]; then
+  for t in "$@"; do
+    [[ " ${ALL_TOOLS[*]} " == *" $t "* ]] || die "unknown tool '$t' (one of: ${ALL_TOOLS[*]})"
+  done
+  tools=("$@")
+fi
+oc get serviceaccount "$SA" -n "$NS" >/dev/null 2>&1 || die "run oc apply -k tools/ first"
+echo "building ${tools[*]} from $GIT_URL at $rev"
+
+runs=()   # BuildRun names, in the same order as tools
+for t in "${tools[@]}"; do
+  name=$(jq -n --arg t "$t" --arg url "$GIT_URL" --arg rev "$rev" --arg sa "$SA" \
+      --arg out "$REGISTRY/$NS/$t:${rev:0:12}" '
+    {apiVersion: "shipwright.io/v1beta1", kind: "BuildRun",
+     metadata: {generateName: "\($t)-", labels: {"clavis.patterncatalyst.io/tool": $t}},
+     spec: {serviceAccount: $sa,
+       build: {spec: {
+         source: {type: "Git", git: {url: $url, revision: $rev}, contextDir: "tools/\($t)"},
+         strategy: {name: "clavis-buildah", kind: "ClusterBuildStrategy"},
+         paramValues: [{name: "dockerfile", value: "Containerfile"}],
+         output: {image: $out}, timeout: "20m"}}}}' |
+    oc create -n "$NS" -f - -o jsonpath='{.metadata.name}')
+  runs+=("$name")
+  echo "buildrun/$name ($t)"
+done
+
+# Poll until every BuildRun has finished, success or failure, so a fast failure
+# (a checksum mismatch after a version bump) returns at once.
+status() {  # <buildrun>: True, False or Unknown
+  local s
+  s=$(oc get buildrun "$1" -n "$NS" -o jsonpath='{.status.conditions[?(@.type=="Succeeded")].status}')
+  echo "${s:-Unknown}"
+}
+deadline=$((SECONDS + TIMEOUT_SECONDS))
+while :; do
+  pending=0
+  for r in "${runs[@]}"; do [[ $(status "$r") == Unknown ]] && pending=1; done
+  [[ $pending == 0 ]] && break
+  [[ $SECONDS -lt $deadline ]] || die "timed out after ${TIMEOUT_SECONDS}s"
+  sleep 10
+done
+
+fail=0
+for i in "${!tools[@]}"; do
+  t=${tools[$i]} r=${runs[$i]}
+  br=$(oc get buildrun "$r" -n "$NS" -o json)
+  if [[ $(jq -r '.status.conditions[]? | select(.type == "Succeeded") | .status' <<<"$br") != True ]]; then
+    printf 'FAIL  %-11s %s\n' "$t" "$(jq -r '.status.conditions[]? | select(.type == "Succeeded") | .message' <<<"$br")"
+    fail=1
+    continue
+  fi
+  digest=$(jq -r '.status.output.digest // empty' <<<"$br")
+  [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { printf 'FAIL  %-11s no digest\n' "$t"; fail=1; continue; }
+  printf 'OK    %-11s %s/%s/%s@%s\n' "$t" "$REGISTRY" "$NS" "$t" "$digest"
+done
+exit "$fail"

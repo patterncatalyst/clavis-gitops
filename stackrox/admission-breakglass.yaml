@@ -1,0 +1,88 @@
+# Break-glass in clavis-apps is for release admins only.
+# The admission controller admits a workload carrying the annotation
+# admission.stackrox.io/break-glass without evaluating the trusted-signer
+# policy (secured-cluster.yaml keeps the bypass so a stuck rollout can be
+# recovered). Left open, anyone who can create a Deployment in clavis-apps
+# could run an unsigned image by adding one annotation. This policy refuses the
+# annotation, on the workload or on its Pod template, unless the requester is
+# in Group clavis-release-admins or system:masters.
+#
+# Pods are covered because RHACS also checks bare Pods, and a Pod copies its
+# template's annotations. Pods that controllers create from an already-admitted
+# template (kube-system and openshift-infra ServiceAccounts) are not checked
+# again; the template was checked when the workload was created or changed, so
+# every kind such a controller expands (including ReplicationControllers) is
+# listed below. Argo Rollouts' controller runs elsewhere, so for now a release
+# admin's break-glass covers Deployments, not Rollouts: a Rollout carrying it
+# stalls, which fails closed. The delivery phase adds that controller.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: clavis-apps-break-glass
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: clavis-apps
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "replicationcontrollers"]
+      - apiGroups: ["apps"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
+      - apiGroups: ["batch"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["jobs", "cronjobs"]
+      - apiGroups: ["apps.openshift.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deploymentconfigs"]
+      - apiGroups: ["argoproj.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["rollouts"]
+  matchConditions:
+    - name: not-a-release-admin
+      expression: >-
+        !request.userInfo.groups.exists(g, g == 'clavis-release-admins' || g == 'system:masters')
+    - name: not-a-workload-controller
+      expression: >-
+        !(request.userInfo.username.startsWith('system:serviceaccount:kube-system:') ||
+          request.userInfo.username.startsWith('system:serviceaccount:openshift-infra:'))
+  variables:
+    - name: key
+      expression: "'admission.stackrox.io/break-glass'"
+    # dyn() because one expression serves every kind above.
+    - name: obj
+      expression: "dyn(object)"
+    - name: onObject
+      expression: >-
+        has(variables.obj.metadata.annotations) && variables.key in variables.obj.metadata.annotations
+    - name: template
+      expression: >-
+        has(variables.obj.spec) ?
+          (has(variables.obj.spec.jobTemplate) ? variables.obj.spec.jobTemplate.spec.template :
+           has(variables.obj.spec.template) ? variables.obj.spec.template : {}) : {}
+    - name: onTemplate
+      expression: >-
+        has(variables.template.metadata) && has(variables.template.metadata.annotations) &&
+        variables.key in variables.template.metadata.annotations
+  validations:
+    - expression: "!variables.onObject && !variables.onTemplate"
+      reason: Forbidden
+      messageExpression: >-
+        'only clavis-release-admins may set ' + variables.key + ' in clavis-apps (' +
+        request.kind.kind + ' ' + (has(variables.obj.metadata.name) ? variables.obj.metadata.name : variables.obj.metadata.generateName) + ')'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: clavis-apps-break-glass
+spec:
+  policyName: clavis-apps-break-glass
+  validationActions: [Deny]

@@ -1,0 +1,43 @@
+# Only cluster-level administrators may create or change a Central or a
+# SecuredCluster. CVE-2026-133354 (bulletin RHSB-2026-022) is OLM adding operator
+# APIs to the edit and admin roles; CVE-2026-127925 is the RHACS operator's check
+# that refuses a Central while that holds; KCS 7151037 is this mitigation.
+# Apply this file before the operator's Subscription (see the README).
+# OLM adds the StackRox APIs to the default edit and admin roles, so without
+# this anyone with `edit` in a namespace, including the `pipeline` ServiceAccount
+# in clavis, could create a Central that the operator then deploys with its own
+# privileges. On OLM releases that offer OLMConfig
+# spec.features.roleAggregation.disable, turn aggregation off instead; this
+# cluster's OLM does not. The operator's IGNORE_UNSAFE_RBAC (see
+# operators/subscription-rhacs.yaml) relies on this policy being in place.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: rhacs-require-cluster-privileges
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["platform.stackrox.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["centrals", "securedclusters"]
+  variables:
+    - name: canListAllSecrets
+      expression: "authorizer.group('').resource('secrets').check('list').allowed()"
+    - name: canUpdateAllDeployments
+      expression: "authorizer.group('apps').resource('deployments').check('update').allowed()"
+  validations:
+    - expression: "variables.canListAllSecrets && variables.canUpdateAllDeployments"
+      reason: Forbidden
+      messageExpression: >-
+        'Creating or updating a ' + request.kind.kind +
+        ' requires cluster-wide permission to list secrets and update deployments.'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: rhacs-require-cluster-privileges
+spec:
+  policyName: rhacs-require-cluster-privileges
+  validationActions: [Deny]
