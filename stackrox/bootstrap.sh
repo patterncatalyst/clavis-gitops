@@ -38,7 +38,6 @@ CHAINS_NS=${CHAINS_NS:-openshift-pipelines}
 TOKEN_DAYS=90
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 2; }
-warn() { printf 'WARN: %s\n' "$*" >&2; }
 step() { printf '== %s\n' "$*"; }
 sha256() {
   if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{print $1}'
@@ -87,14 +86,6 @@ curl_pw=${admin_pw//\\/\\\\}
 curl_pw=${curl_pw//\"/\\\"}
 rox() { ROX_ADMIN_PASSWORD=$admin_pw roxctl "$@"; }
 
-if server=$(rox central whoami >/dev/null 2>&1 && rox version --json 2>/dev/null | jq -r '.CentralVersion // empty'); then :; else server=""; fi
-client=$(roxctl version)
-if [[ -z $server ]]; then
-  warn "could not read Central's version; check that roxctl $client matches it"
-elif [[ $server != "$client" ]]; then
-  die "roxctl $client does not match Central $server"
-fi
-
 # api <method> <path> [body]: Central REST call as admin.
 api() {
   local method=$1 path=$2 body=${3:-}
@@ -105,6 +96,14 @@ api() {
   curl "${args[@]}" -K <(printf 'user = "admin:%s"\n' "$curl_pw") \
     "https://central.stackrox.svc$path"
 }
+
+# roxctl must match Central. `roxctl version --json` reports only the client,
+# so read Central's own version from its metadata endpoint.
+server=$(api GET /v1/metadata | jq -r '.version // empty') || server=""
+client=$(roxctl version) || die "roxctl version failed"
+[[ -n $server ]] || die "could not read Central's version from /v1/metadata"
+[[ $server == "$client" ]] || die "roxctl $client does not match Central $server"
+echo "roxctl $client matches Central"
 
 step "offline vulnerability data"
 want=$(awk '{print $1}' "$bundle.sha256")
