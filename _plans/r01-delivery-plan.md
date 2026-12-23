@@ -310,6 +310,19 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
   task; bump both together (Renovate group or a CI check).
 - [ ] Demos: `|| true` after `--showlog` in the negative run in case a newer
   tkn starts exiting non-zero on a failed run.
+- [x] 2026-12-23 dual delta review (secops 0 BLOCK, devops 6 FIX), owner chose
+  all FIX + all TRACK: crypto.py OverflowError on offsets past 2**63;
+  verify-image.sh case-insensitive FROM and stage-only `--from`/`from=`
+  (labelled a lint; the Python lane's buildah gate is the enforcement);
+  with-tool-images.sh binds a digest to the BuildRun's repo URL, contextDir,
+  strategy and label (shared `tools/common.sh`), refuses `://` resources and
+  renders with no network route; build-tools.sh keeps `<tool>-previous`;
+  `tools/verify-tool-images.sh` proves both policies live (19 pass, 3 skip
+  until the tools are built); demo-01 creates clavis-release-admins.
+- [ ] Delivery: Argo CD cannot render `infrastructure/` or the lanes'
+  `tekton/` without with-tool-images.sh (the policy refuses an undigested
+  tool image). Decide in the delivery phase: a config-management plugin that
+  runs the helper, or Argo syncing a rendered branch.
 - [ ] clavis-python Containerfile: add `:tag` hints before the two base
   digests (as clavis-java has) so Renovate's UBI regex tracks them; today it
   matches neither line. Extend `verify-image.sh`-style checks to Python too.

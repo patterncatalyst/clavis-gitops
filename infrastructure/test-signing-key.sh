@@ -24,7 +24,7 @@ case "$1 $2" in
       esac
     done
     exit 0 ;;
-  "delete pod") exit 0 ;;
+  "delete pod") [[ -z ${FAIL_DELETE:-} ]] || exit 1; exit 0 ;;
   "get pod")
     echo '{"items":[{"metadata":{"name":"old","deletionTimestamp":"x"},"status":{"conditions":[{"type":"Ready","status":"True"}]}},
                     {"metadata":{"name":"new"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}'; exit 0 ;;
@@ -80,6 +80,10 @@ expect replace "drops the cosign key and password" test "$(sort "$work/replace/r
 run missing missing
 expect missing "fails without the Secret"       test "$rc" -eq 2
 expect missing "says to install Chains"         contains "$out" "install OpenShift Pipelines with Chains first"
+
+FAIL_DELETE=1 run nodelete ""
+expect nodelete "fails when the pod cannot be deleted" test "$rc" -eq 2
+expect nodelete "says the key is already written"  contains "$out" "the key is written; recreate the controller with: oc delete pod"
 
 run badarg "" --force
 expect badarg "rejects an unknown argument"     test "$rc" -eq 2

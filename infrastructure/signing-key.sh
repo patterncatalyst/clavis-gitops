@@ -19,7 +19,8 @@
 #   --replace  replace an existing key. Images signed with the old key no
 #              longer verify; re-run stackrox/bootstrap.sh so StackRox trusts
 #              the new public key.
-# Needs openssl and oc logged in as a cluster admin. Exits 2 on any problem.
+# Needs OpenSSL 3 (on macOS, Homebrew's openssl@3 ahead of the system LibreSSL),
+# jq, and oc logged in as a cluster admin. Exits 2 on any problem.
 set -euo pipefail
 
 NS=openshift-pipelines
@@ -59,7 +60,10 @@ oc set data secret/"$SECRET" -n "$NS" \
 unset key
 echo "wrote x509.pem and cosign.pub to $NS/$SECRET"
 
-oc delete pod -n "$NS" -l "$SELECTOR" --wait=false >/dev/null || die "could not delete the Chains controller pod"
+# From here the key is written: on failure, recreate the pod by hand rather
+# than run --replace, which would make another key.
+restart_hint="the key is written; recreate the controller with: oc delete pod -n $NS -l $SELECTOR"
+oc delete pod -n "$NS" -l "$SELECTOR" --wait=false >/dev/null || die "could not delete the Chains controller pod; $restart_hint"
 for _ in $(seq 1 60); do
   pod=$(oc get pod -n "$NS" -l "$SELECTOR" -o json | jq -r '
     [.items[] | select(.metadata.deletionTimestamp == null) |
@@ -75,4 +79,4 @@ for _ in $(seq 1 60); do
   fi
   sleep 2
 done
-die "no Ready Chains controller pod shows x509.pem after 120 s; check: oc get pod -n $NS -l $SELECTOR"
+die "no Ready Chains controller pod shows x509.pem after 120 s; $restart_hint"
