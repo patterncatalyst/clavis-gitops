@@ -37,6 +37,9 @@ if [[ $# -gt 0 ]]; then
   tools=("$@")
 fi
 oc get serviceaccount "$SA" -n "$NS" >/dev/null 2>&1 || die "run oc apply -k tools/ first"
+# Read the record now, so a missing one stops the run before any build.
+current=$(oc get configmap "$CM" -n "$NS" -o json | jq -c '.data // {}') ||
+  die "no ConfigMap $CM in $NS; run oc apply -k tools/ first"
 echo "building ${tools[*]} from $GIT_URL at $rev"
 
 runs=()   # BuildRun names, in the same order as tools
@@ -94,13 +97,12 @@ done
 # moves to <tool>-previous, which the admission policy still accepts, so a pod
 # of the old digest that restarts before the re-apply is not refused.
 if [[ ${#built[@]} -gt 0 ]]; then
-  current=$(oc get configmap "$CM" -n "$NS" -o json | jq -c '.data // {}') ||
-    die "no ConfigMap $CM in $NS; run oc apply -k tools/ first"
   patch=$(printf '%s\n' "${built[@]}" |
     jq -Rn --arg rev "$rev" --argjson cur "$current" '
       [inputs | split("\t") | .[0] as $t | .[1] as $ref |
         {($t): $ref, ($t + "-commit"): $rev} +
-        (if ($cur[$t] // "") != "" and $cur[$t] != $ref then {($t + "-previous"): $cur[$t]} else {} end)]
+        (if ($cur[$t] // "") != $ref and (($cur[$t] // "") | test("^[^@]+/" + $t + "@sha256:[0-9a-f]{64}$"))
+         then {($t + "-previous"): $cur[$t]} else {} end)]
       | add | {data: .}')
   # The ConfigMap ships (empty) with `oc apply -k tools/`.
   oc patch configmap "$CM" -n "$NS" --type merge -p "$patch" >/dev/null

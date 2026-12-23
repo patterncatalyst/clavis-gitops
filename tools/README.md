@@ -26,7 +26,12 @@ out, so what you reviewed is what is built). It prints
 `image-registry.openshift-image-registry.svc:5000/clavis-tools/<name>@sha256:...`
 for each and records the digests in ConfigMap `clavis-tool-images`, keeping
 the digest it replaces as `<name>-previous` so pods still running it are
-admitted until the next apply.
+admitted until the next apply. To stop admitting a replaced digest at once (a
+vulnerable or suspect build), delete that key:
+
+```bash
+oc patch configmap clavis-tool-images -n clavis-tools --type merge -p '{"data":{"syft-previous":null}}'
+```
 
 The manifests in git name these images without a digest. The builds are not
 byte-identical (each applies the RPM errata of the day), so a digest from one
@@ -45,7 +50,9 @@ ConfigMap or create Builds and BuildRuns in `clavis-tools`
 write to it. `with-tool-images.sh` trusts a digest only if a Succeeded BuildRun
 built it from this repository at the recorded commit, from `tools/<name>`, with
 the `clavis-buildah` strategy, and it renders with no network route, so a
-remote kustomize base cannot be pulled in. The values both scripts share are in
+remote kustomize base cannot be pulled in. For the same reason it refuses any
+`://`, `../` or backslash escape in a kustomization file, even in a patch or
+annotation. The values both scripts share are in
 `common.sh`.
 
 | File | What it does |

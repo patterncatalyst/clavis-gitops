@@ -24,9 +24,17 @@ dir=${1:-}
 abs=$(cd "$dir" && pwd)
 # The directory is copied, so it must not reach outside itself, and nothing
 # is fetched from the network: the render below also runs with no route out.
-refs=$(grep -rhv --include='kustomization.y*ml' '^[[:space:]]*#' "$abs" || true)
+# Every file kustomize reads as a kustomization: all three names it accepts.
+kfiles=$(find "$abs" -type f \( -name kustomization.yaml -o -name kustomization.yml -o -name Kustomization \))
+refs=""
+while IFS= read -r f; do
+  [[ -n $f ]] || continue
+  refs+=$(grep -v '^[[:space:]]*#' "$f" || true)$'\n'
+done <<<"$kfiles"
 [[ $refs != *../* ]] || die "$dir refers outside itself (../); render a self-contained directory"
 [[ $refs != *://* ]] || die "$dir refers to a remote resource (://); render a self-contained directory"
+# A YAML escape (\/, \x2f) could spell :// without the characters above.
+[[ $refs != *\\* ]] || die "$dir has a backslash escape in a kustomization; write paths plainly"
 
 data=$(oc get configmap "$CM" -n "$NS" -o json | jq -ce '.data // {}') ||
   die "no ConfigMap $CM in $NS; run tools/build-tools.sh first"
@@ -59,9 +67,11 @@ verified=()   # clavis-tools/<tool>@<digest> for each recorded, BuildRun-backed 
     digest=${BASH_REMATCH[1]}
     # Identity, not only shape: a Succeeded BuildRun here must have produced
     # this digest from the recorded commit of this repository, with the tool's
-    # own context directory and the clavis strategy (clavis-tools-writers
-    # limits who creates BuildRuns). An image pushed by hand, or built from a
-    # fork (a fork shares commit SHAs) or another directory, has no such BuildRun.
+    # own context directory and the clavis strategy. An image pushed by hand,
+    # or built from another repository URL or directory, has no such BuildRun.
+    # This catches operator error. It does not stop a release admin (the only
+    # identity clavis-tools-writers lets create BuildRuns) from building a
+    # commit GitHub serves under this URL from a fork: review the commit.
     commit=$(jq -r --arg k "$t-commit" '.[$k] // empty' <<<"$data")
     [[ $commit =~ ^[0-9a-f]{40}$ ]] || die "$CM has no 40-hex $t-commit"
     oc get buildrun -n "$NS" -l "$TOOL_LABEL=$t" -o json |
@@ -82,11 +92,12 @@ verified=()   # clavis-tools/<tool>@<digest> for each recorded, BuildRun-backed 
   done
 } >"$work/overlay/kustomization.yaml"
 
-# No route out: kustomize fetches remote bases over HTTPS or git, so both are
-# pointed at nothing (env -u, because Go falls back to no_proxy when NO_PROXY
-# is empty).
+# No route out: kustomize fetches remote bases over HTTPS or git, so HTTP goes
+# to a dead proxy (env -u, because Go falls back to no_proxy when NO_PROXY is
+# empty) and git may use no transport at all, not even file://. Go skips the
+# proxy for loopback hosts; the text checks above refuse every URL spelling.
 out=$(env -u NO_PROXY -u no_proxy HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 \
-  https_proxy=http://127.0.0.1:9 http_proxy=http://127.0.0.1:9 GIT_ALLOW_PROTOCOL=file \
+  https_proxy=http://127.0.0.1:9 http_proxy=http://127.0.0.1:9 GIT_ALLOW_PROTOCOL=none \
   oc kustomize "$work/overlay") || die "kustomize failed for $dir"
 
 # Every clavis-tools reference in the output must be one verified above: this
