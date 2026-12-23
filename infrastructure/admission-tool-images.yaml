@@ -1,0 +1,114 @@
+# Tool images run only by a recorded digest.
+#
+# The tool images (syft, oras, pypiserver) are built on each cluster, and git
+# names them without a digest: tools/with-tool-images.sh adds the digests
+# recorded in ConfigMap clavis-tool-images (namespace clavis-tools) when a
+# directory is applied. Without this policy a plain `oc apply -k`, or an Argo
+# CD sync, would create steps that pull clavis-tools/syft:latest, and anyone
+# who could push that tag would run code next to the registry credentials.
+#
+# In the clavis namespaces, every image under /clavis-tools/ in a Pod,
+# Deployment, Task or StepAction must equal one of the references recorded in
+# the ConfigMap. The Pod rule covers what the others cannot see: a Pipeline's
+# embedded taskSpec, sidecars, a step template. clavis-tools-writers
+# (tools/admission-tools.yaml) limits who can change the ConfigMap.
+#
+# The API server looks the parameter up before it evaluates matchConditions,
+# so the ConfigMap must exist (tools/ creates it empty) or every pod in these
+# namespaces is refused. With it present, a request with no clavis-tools image
+# skips the policy, so the namespaces work before the tools are built. After a
+# rebuild, re-apply through the helper: pods of an older digest are refused.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: clavis-tool-images-recorded
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    matchPolicy: Equivalent
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments"]
+      - apiGroups: ["tekton.dev"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["tasks"]
+      - apiGroups: ["tekton.dev"]
+        apiVersions: ["v1beta1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["stepactions"]
+  # Only requests that name a clavis-tools image are checked.
+  matchConditions:
+    - name: names-a-tool-image
+      expression: >-
+        (request.resource.resource == 'pods' &&
+          (object.spec.containers.exists(c, c.image.contains('/clavis-tools/')) ||
+           (has(object.spec.initContainers) && object.spec.initContainers.exists(c, c.image.contains('/clavis-tools/'))))) ||
+        (request.resource.resource == 'deployments' &&
+          (object.spec.template.spec.containers.exists(c, c.image.contains('/clavis-tools/')) ||
+           (has(object.spec.template.spec.initContainers) &&
+            object.spec.template.spec.initContainers.exists(c, c.image.contains('/clavis-tools/'))))) ||
+        (request.resource.resource == 'tasks' &&
+          ((has(object.spec.steps) && object.spec.steps.exists(x, has(x.image) && x.image.contains('/clavis-tools/'))) ||
+           (has(object.spec.sidecars) && object.spec.sidecars.exists(x, has(x.image) && x.image.contains('/clavis-tools/'))) ||
+           (has(object.spec.stepTemplate) && has(object.spec.stepTemplate.image) &&
+            object.spec.stepTemplate.image.contains('/clavis-tools/')))) ||
+        (request.resource.resource == 'stepactions' && has(object.spec.image) &&
+          object.spec.image.contains('/clavis-tools/'))
+  variables:
+    - name: podImages
+      expression: >-
+        request.resource.resource != 'pods' ? [] :
+        object.spec.containers.map(c, c.image) +
+        (has(object.spec.initContainers) ? object.spec.initContainers.map(c, c.image) : [])
+    - name: deploymentImages
+      expression: >-
+        request.resource.resource != 'deployments' ? [] :
+        object.spec.template.spec.containers.map(c, c.image) +
+        (has(object.spec.template.spec.initContainers) ? object.spec.template.spec.initContainers.map(c, c.image) : [])
+    - name: tektonImages
+      expression: >-
+        request.resource.resource == 'tasks'
+        ? (has(object.spec.steps) ? object.spec.steps.filter(x, has(x.image)).map(x, string(x.image)) : []) +
+          (has(object.spec.sidecars) ? object.spec.sidecars.filter(x, has(x.image)).map(x, string(x.image)) : []) +
+          (has(object.spec.stepTemplate) && has(object.spec.stepTemplate.image) ? [string(object.spec.stepTemplate.image)] : [])
+        : request.resource.resource == 'stepactions' && has(object.spec.image) ? [string(object.spec.image)] : []
+    - name: images
+      expression: "variables.podImages + variables.deploymentImages + variables.tektonImages"
+    - name: recorded
+      expression: >-
+        has(params.data) ? params.data.filter(k, !k.endsWith('-commit')).map(k, params.data[k]) : []
+  validations:
+    - expression: >-
+        variables.images.all(i, !i.contains('/clavis-tools/') || i in variables.recorded)
+      messageExpression: >-
+        'clavis-tools images must be a digest recorded in clavis-tools/clavis-tool-images ' +
+        '(apply through tools/with-tool-images.sh); not recorded: ' +
+        variables.images.filter(i, i.contains('/clavis-tools/') && !(i in variables.recorded)).join(', ')
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: clavis-tool-images-recorded
+spec:
+  policyName: clavis-tool-images-recorded
+  validationActions: [Deny]
+  paramRef:
+    name: clavis-tool-images
+    namespace: clavis-tools
+    parameterNotFoundAction: Deny
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: ["clavis", "clavis-highside"]

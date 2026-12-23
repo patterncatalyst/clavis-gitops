@@ -4,3 +4,5 @@ kind: Kustomization
 # by build-tools.sh at a pinned commit of this repository; see README.md.
 resources:
   - rbac.yaml
+  - admission-tools.yaml
+  - tool-images-configmap.yaml

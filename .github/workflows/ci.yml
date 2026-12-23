@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: shellcheck
-        run: shellcheck --severity=warning bootstrap/*.sh infrastructure/*.sh
+        run: shellcheck --severity=warning bootstrap/*.sh infrastructure/*.sh tools/*.sh
       - name: kustomize build
         run: |
           kubectl kustomize operators >/dev/null
@@ -35,6 +35,8 @@ jobs:
       - name: InstallPlan approval gate (offline)
         run: |
           bootstrap/test-install-operators.sh
+      - name: Tool images applied by recorded digest (offline)
+        run: tools/test-with-tool-images.sh
 
   ci-ok:
     if: always()

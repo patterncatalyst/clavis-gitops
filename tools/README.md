@@ -19,23 +19,33 @@ oc apply -k tools/                      # namespace clavis-tools, builder and pu
 tools/build-tools.sh <commit-sha>       # all three; or name some: ... <sha> syft oras
 ```
 
-The SBOM tasks in both lanes and `infrastructure/pypi-mirror.yaml` name these
-images by digest. Renovate cannot see the internal registry, so a version bump
-is a Containerfile change, a rebuild, and a new digest in four places: the
-`syft-image` and `oras-image` defaults in clavis-java, the syft step in
-clavis-python, and the PyPI mirror.
-
 `build-tools.sh` creates one Shipwright BuildRun per tool with the
 `clavis-buildah` strategy (from clavis-java), building `tools/<name>` at the
 given commit of this repository on GitHub (the commit must be the one checked
-out, so what you reviewed is what is built), and prints `image-registry.openshift-image-registry.svc:5000/clavis-tools/<name>@sha256:...`
-for each. Put those digests in the task defaults and in
-`infrastructure/pypi-mirror.yaml`.
+out, so what you reviewed is what is built). It prints
+`image-registry.openshift-image-registry.svc:5000/clavis-tools/<name>@sha256:...`
+for each and records the digests in ConfigMap `clavis-tool-images`.
+
+The manifests in git name these images without a digest. The builds are not
+byte-identical (each applies the RPM errata of the day), so a digest from one
+cluster does not exist on another. Apply anything that uses a tool image
+through `with-tool-images.sh`, which adds the recorded digests and refuses to
+render a `clavis-tools` image it has none for:
+
+```bash
+tools/with-tool-images.sh infrastructure/ | oc apply --server-side --force-conflicts -f -
+tools/with-tool-images.sh ../clavis-java/tekton/ | oc apply -f -
+```
+
+Only cluster admins and editors of `clavis-tools` can change the ConfigMap; the
+build lanes can pull from the namespace but not write to it.
 
 | File | What it does |
 |---|---|
 | `rbac.yaml` | Namespace `clavis-tools`; ServiceAccount `tools-builder` (buildah under `pipelines-scc`, push to this namespace only); pull-only access for the `clavis` and `clavis-highside` ServiceAccounts |
-| `build-tools.sh` | Builds the tools at one commit and prints their digests |
+| `build-tools.sh` | Builds the tools at one commit, prints their digests and records them in ConfigMap `clavis-tool-images` |
+| `with-tool-images.sh` | Renders a kustomize directory with the recorded digests, for `oc apply` |
+| `test-with-tool-images.sh` | Offline cases for `with-tool-images.sh` (stub `oc`, no cluster) |
 | `*/Containerfile` | One image each; bump the version and its checksum or hash together |
 
 The pull-only binding means a build lane can run a tool image but cannot

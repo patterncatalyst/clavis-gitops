@@ -11,7 +11,7 @@
 # as it nears. Re-run to rotate. A bound token is revoked by deleting its
 # ServiceAccount, not the Secret. Nothing is printed: the token goes from
 # `oc create token` through jq into `oc apply`.
-# Run after `oc apply --server-side --force-conflicts -k infrastructure/`.
+# Run after infrastructure/ is applied (tools/with-tool-images.sh infrastructure/ | oc apply ...).
 # Needs oc logged in as an admin, and jq.
 set -euo pipefail
 

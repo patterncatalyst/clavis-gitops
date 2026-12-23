@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Render a kustomize directory with this cluster's tool images, by digest.
+#
+# The manifests in git name the tool images without a digest
+# (image-registry.openshift-image-registry.svc:5000/clavis-tools/syft), because
+# every cluster builds its own: the builds are not byte-reproducible, so a
+# digest from one cluster does not exist on another. build-tools.sh records the
+# digests it built in ConfigMap clavis-tool-images (namespace clavis-tools);
+# this script substitutes them in Task steps and Deployment containers and
+# prints the result for `oc apply`. It fails if any clavis-tools image would be
+# left without a digest, so an image the cluster has not built cannot run by tag.
+#
+# Usage: tools/with-tool-images.sh <kustomize-dir> | oc apply --server-side -f -
+set -euo pipefail
+
+REGISTRY=image-registry.openshift-image-registry.svc:5000
+NS=clavis-tools
+CM=clavis-tool-images
+TOOLS=(syft oras pypiserver)
+
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 2; }
+for c in oc jq; do command -v "$c" >/dev/null || die "$c is required"; done
+
+dir=${1:-}
+[[ -n $dir && -d $dir ]] || die "usage: $0 <kustomize-dir>"
+abs=$(cd "$dir" && pwd)
+# The directory is copied, so it must not reach outside itself.
+refs=$(grep -rhv --include='kustomization.y*ml' '^[[:space:]]*#' "$abs" || true)
+[[ $refs != *../* ]] || die "$dir refers outside itself (../); render a self-contained directory"
+
+data=$(oc get configmap "$CM" -n "$NS" -o json | jq -ce '.data // {}') ||
+  die "no ConfigMap $CM in $NS; run tools/build-tools.sh first"
+
+# Kustomize refuses an absolute resource path, so the directory is copied
+# beside a temporary overlay that refers to it as ../base. The directory must
+# be self-contained (no ../ references), as the lanes' tekton/ and
+# infrastructure/ are; nothing is written into the checkout.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp -R "$abs" "$work/base"
+mkdir "$work/overlay"
+
+# Kustomize rewrites Deployment containers by default; Tekton steps need a field spec.
+cat >"$work/overlay/tekton-images.yaml" <<'EOF'
+images:
+  - path: spec/steps/image
+    kind: Task
+EOF
+verified=()   # clavis-tools/<tool>@<digest> for each recorded, BuildRun-backed tool
+{
+  printf 'apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n'
+  printf 'resources:\n  - ../base\n'
+  printf 'configurations:\n  - tekton-images.yaml\nimages:\n'
+  for t in "${TOOLS[@]}"; do
+    ref=$(jq -r --arg t "$t" '.[$t] // empty' <<<"$data")
+    [[ -n $ref ]] || continue
+    [[ $ref =~ ^${REGISTRY//./\\.}/$NS/$t@(sha256:[0-9a-f]{64})$ ]] ||
+      die "$(printf '%s key %s is not %s/%s/%s@sha256:<64 hex>: %q' "$CM" "$t" "$REGISTRY" "$NS" "$t" "$ref")"
+    digest=${BASH_REMATCH[1]}
+    # Identity, not only shape: a Succeeded BuildRun here must have produced
+    # this digest from the recorded commit (clavis-tools-writers limits who
+    # creates BuildRuns). An image pushed by hand has no such BuildRun.
+    commit=$(jq -r --arg k "$t-commit" '.[$k] // empty' <<<"$data")
+    [[ $commit =~ ^[0-9a-f]{40}$ ]] || die "$CM has no 40-hex $t-commit"
+    oc get buildrun -n "$NS" -l "clavis.patterncatalyst.io/tool=$t" -o json |
+      jq -e --arg d "$digest" --arg rev "$commit" '
+        any(.items[];
+          .status.output.digest == $d and
+          .spec.build.spec.source.git.revision == $rev and
+          any(.status.conditions[]?; .type == "Succeeded" and .status == "True"))' >/dev/null ||
+      die "no Succeeded BuildRun in $NS built $t $digest from $commit; rebuild with tools/build-tools.sh"
+    printf '  - name: %s/%s/%s\n    digest: %s\n' "$REGISTRY" "$NS" "$t" "$digest"
+    verified+=("$NS/$t@$digest")
+  done
+} >"$work/overlay/kustomization.yaml"
+
+out=$(oc kustomize "$work/overlay") || die "kustomize failed for $dir"
+
+# Every clavis-tools reference in the output must be one verified above: this
+# catches a tool with no record, a tag, and a digest already written into a
+# manifest (or a field the transformer does not reach, such as a sidecar).
+# Only image fields count (kustomize prints each as `image: <ref>`), so a
+# policy message or annotation that names the namespace is not an image.
+unverified=$(grep -E '^[[:space:]-]*image:[[:space:]]' <<<"$out" |
+  grep -oE "$NS/[a-z0-9-]+[^[:space:]\"']*" | sort -u |
+  grep -vxF -f <(printf '%s\n' "${verified[@]:-}") || true)
+[[ -z $unverified ]] ||
+  die "not a recorded digest: $(tr '\n' ' ' <<<"$unverified")- build it with tools/build-tools.sh"
+printf '%s\n' "$out"

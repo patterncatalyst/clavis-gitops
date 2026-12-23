@@ -1,0 +1,11 @@
+# The record of which tool-image digests this cluster built. It starts empty:
+# build-tools.sh adds a key per tool (and <tool>-commit) with a merge patch,
+# which a later `oc apply -k tools/` leaves alone because apply only removes
+# fields it set itself. It must exist before anything runs in the clavis
+# namespaces: clavis-tool-images-recorded reads it as its parameter, and the
+# API server refuses every request that policy matches when it is missing.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: clavis-tool-images
+  namespace: clavis-tools

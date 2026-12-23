@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Build the pipeline tool images (syft, oras, pypiserver) in-cluster with
 # Shipwright, from tools/<name>/Containerfile at one commit of this repository,
-# and print the digest of each. Pin the tasks and the PyPI mirror to those
-# digests; nothing references the tags.
+# print the digest of each, and record it in ConfigMap clavis-tool-images.
+# Nothing references the tags: with-tool-images.sh puts the recorded digests
+# into the lanes' tasks and the PyPI mirror when they are applied.
 #
 # Usage: tools/build-tools.sh <commit-sha> [tool...]   (default: all three)
 # The commit must be the one checked out here, so the Containerfiles you
 # reviewed are the ones the cluster builds, and it must be pushed to the
 # repository below.
-# Needs oc logged in with rights in clavis-tools, `oc apply -k tools/` done,
+# Needs oc logged in as a member of clavis-release-admins (tools/admission-tools.yaml),
+# `oc apply -k tools/` done,
 # the clavis-buildah ClusterBuildStrategy (clavis-java/shipwright/), git and jq.
 set -euo pipefail
 
@@ -18,6 +20,7 @@ GIT_URL=https://github.com/patterncatalyst/clavis-gitops
 REGISTRY=image-registry.openshift-image-registry.svc:5000
 ALL_TOOLS=(syft oras pypiserver)
 TIMEOUT_SECONDS=1200
+CM=clavis-tool-images
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 2; }
 for c in oc jq git; do command -v "$c" >/dev/null || die "$c is required"; done
@@ -73,6 +76,7 @@ while :; do
 done
 
 fail=0
+built=()   # "<tool><TAB><ref>" for each tool that succeeded (bash 3.2: no associative arrays)
 for i in "${!tools[@]}"; do
   t=${tools[$i]} r=${runs[$i]}
   br=$(oc get buildrun "$r" -n "$NS" -o json)
@@ -84,5 +88,16 @@ for i in "${!tools[@]}"; do
   digest=$(jq -r '.status.output.digest // empty' <<<"$br")
   [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { printf 'FAIL  %-11s no digest\n' "$t"; fail=1; continue; }
   printf 'OK    %-11s %s/%s/%s@%s\n' "$t" "$REGISTRY" "$NS" "$t" "$digest"
+  built+=("$t"$'\t'"$REGISTRY/$NS/$t@$digest")
 done
+
+# Record what was built, for with-tool-images.sh. Only tools that succeeded are
+# written; a failed tool keeps its previous digest, if any.
+if [[ ${#built[@]} -gt 0 ]]; then
+  patch=$(printf '%s\n' "${built[@]}" |
+    jq -Rn --arg rev "$rev" '[inputs | split("\t") | {(.[0]): .[1], (.[0] + "-commit"): $rev}] | add | {data: .}')
+  # The ConfigMap ships (empty) with `oc apply -k tools/`.
+  oc patch configmap "$CM" -n "$NS" --type merge -p "$patch" >/dev/null
+  echo "recorded in configmap/$CM: $(printf '%s\n' "${built[@]}" | cut -f1 | tr '\n' ' ')"
+fi
 exit "$fail"

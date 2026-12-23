@@ -41,10 +41,12 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: pypiserver
-          # pypiserver 2.4.3 on UBI 10 Python 3.14, built from tools/pypiserver
-          # and pinned by digest. Its entrypoint is pypi-server and it runs as
-          # a non-root UID, so restricted-v2 needs no override.
-          image: image-registry.openshift-image-registry.svc:5000/clavis-tools/pypiserver@sha256:6840e05fdd3a4335b8396f71e10d181662103ba4cc6b229103f3f5b3dad68105
+          # pypiserver 2.4.3 on UBI 10 Python 3.14, built on this cluster
+          # from tools/pypiserver. tools/with-tool-images.sh adds the
+          # recorded digest when infrastructure/ is applied. Its entrypoint
+          # is pypi-server and it runs as a non-root UID, so restricted-v2
+          # needs no override.
+          image: image-registry.openshift-image-registry.svc:5000/clavis-tools/pypiserver
           args: ["run", "--port", "8080", "--disable-fallback", "/data/packages"]
           ports:
             - name: http

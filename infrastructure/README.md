@@ -6,7 +6,11 @@ Cluster scaffolding the two build lanes run on. Apply it after the operators:
 oc apply --server-side -f stackrox/admission-rhacs.yaml     # before the RHACS operator, see stackrox/README.md
 bootstrap/install-operators.sh
 oc adm groups new clavis-release-admins "$(oc whoami)"         # who may change a gated pipeline
-oc apply --server-side --force-conflicts -k infrastructure/   # Chains settings take over operator defaults
+oc apply -f ../clavis-java/shipwright/clusterbuildstrategy-buildah.yaml  # the build strategy
+oc apply -k tools/                                              # the tool namespace and builder
+tools/build-tools.sh "$(git rev-parse HEAD)"                   # syft, oras, pypiserver; records their digests
+tools/with-tool-images.sh infrastructure/ |
+  oc apply --server-side --force-conflicts -f -               # Chains settings take over operator defaults
 infrastructure/registry-auth.sh       # registry credentials for the SBOM push
 infrastructure/verify-airgap.sh
 infrastructure/verify-pipeline-identity.sh
