@@ -53,6 +53,10 @@ for c in oc roxctl jq curl; do command -v "$c" >/dev/null || die "$c is required
 command -v sha256sum >/dev/null || command -v shasum >/dev/null || die "sha256sum or shasum is required"
 oc whoami >/dev/null || die "oc is not logged in"
 
+# The operator creates deploy/central a moment after `oc apply -k stackrox/`;
+# waiting for Available on a Deployment that does not exist yet fails at once.
+oc wait -n "$NS" --for=create deploy/central --timeout=600s >/dev/null ||
+  die "the RHACS operator has not created deploy/central; check the Central CR in $NS"
 oc wait -n "$NS" --for=condition=Available deploy/central --timeout=900s >/dev/null ||
   die "Central is not available"
 work=$(mktemp -d)
