@@ -16,8 +16,9 @@
 # The API server looks the parameter up before it evaluates matchConditions,
 # so the ConfigMap must exist (tools/ creates it empty) or every pod in these
 # namespaces is refused. With it present, a request with no clavis-tools image
-# skips the policy, so the namespaces work before the tools are built. After a
-# rebuild, re-apply through the helper: pods of an older digest are refused.
+# skips the policy, so the namespaces work before the tools are built. A
+# rebuild keeps the replaced digest as <tool>-previous, so its pods are still
+# admitted; the rebuild after that drops it, so re-apply through the helper.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:

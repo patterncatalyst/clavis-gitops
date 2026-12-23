@@ -38,6 +38,9 @@ spec:
       expression: >-
         has(request.userInfo.groups) &&
         request.userInfo.groups.exists(g, g == 'clavis-release-admins' || g == 'system:masters')
+    # Shipwright ships inside OpenShift Pipelines (1.25) and runs as this
+    # account in openshift-pipelines, confirmed on the cluster; the OpenShift
+    # Builds operator would run it in openshift-builds instead.
     - name: controller
       expression: >-
         request.resource.resource == 'buildruns' && request.operation in ['UPDATE', 'DELETE'] &&

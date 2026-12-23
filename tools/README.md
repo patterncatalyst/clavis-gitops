@@ -1,7 +1,7 @@
 # tools/
 
 UBI-based images for the tools the pipelines run, built on the cluster from
-the Containerfiles here, to be pinned by digest in the tasks. Each one starts
+the Containerfiles here and run by the digest each cluster built. Each one starts
 from a Red Hat base, adds one upstream release whose checksum or hash is in the
 Containerfile, and applies the RPM errata released since the base was built.
 
@@ -24,7 +24,9 @@ tools/build-tools.sh <commit-sha>       # all three; or name some: ... <sha> syf
 given commit of this repository on GitHub (the commit must be the one checked
 out, so what you reviewed is what is built). It prints
 `image-registry.openshift-image-registry.svc:5000/clavis-tools/<name>@sha256:...`
-for each and records the digests in ConfigMap `clavis-tool-images`.
+for each and records the digests in ConfigMap `clavis-tool-images`, keeping
+the digest it replaces as `<name>-previous` so pods still running it are
+admitted until the next apply.
 
 The manifests in git name these images without a digest. The builds are not
 byte-identical (each applies the RPM errata of the day), so a digest from one
@@ -37,14 +39,24 @@ tools/with-tool-images.sh infrastructure/ | oc apply --server-side --force-confl
 tools/with-tool-images.sh ../clavis-java/tekton/ | oc apply -f -
 ```
 
-Only cluster admins and editors of `clavis-tools` can change the ConfigMap; the
-build lanes can pull from the namespace but not write to it.
+Only members of `clavis-release-admins` or `system:masters` can change the
+ConfigMap or create Builds and BuildRuns in `clavis-tools`
+(`admission-tools.yaml`); the build lanes can pull from the namespace but not
+write to it. `with-tool-images.sh` trusts a digest only if a Succeeded BuildRun
+built it from this repository at the recorded commit, from `tools/<name>`, with
+the `clavis-buildah` strategy, and it renders with no network route, so a
+remote kustomize base cannot be pulled in. The values both scripts share are in
+`common.sh`.
 
 | File | What it does |
 |---|---|
 | `rbac.yaml` | Namespace `clavis-tools`; ServiceAccount `tools-builder` (buildah under `pipelines-scc`, push to this namespace only); pull-only access for the `clavis` and `clavis-highside` ServiceAccounts |
 | `build-tools.sh` | Builds the tools at one commit, prints their digests and records them in ConfigMap `clavis-tool-images` |
 | `with-tool-images.sh` | Renders a kustomize directory with the recorded digests, for `oc apply` |
+| `admission-tools.yaml` | Admission policy: only release admins write the record, Builds and BuildRuns; the Shipwright controller may update and prune BuildRuns |
+| `tool-images-configmap.yaml` | The record, empty until the first build: the policy in `infrastructure/admission-tool-images.yaml` reads it, and refuses every pod while it is missing |
+| `common.sh` | Values shared by `build-tools.sh` and `with-tool-images.sh` |
+| `verify-tool-images.sh` | Live checks of both admission policies with server-side dry runs |
 | `test-with-tool-images.sh` | Offline cases for `with-tool-images.sh` (stub `oc`, no cluster) |
 | `*/Containerfile` | One image each; bump the version and its checksum or hash together |
 
