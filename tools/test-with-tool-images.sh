@@ -83,6 +83,12 @@ printf 'resources: [task.yaml, deploy.yaml, https://example.invalid/cm.yaml]\n' 
 # kustomize also reads a file named Kustomization.
 cp -R "$work/k" "$work/capital"; rm "$work/capital/kustomization.yaml"
 printf 'resources: [task.yaml, deploy.yaml, ../k/task.yaml]\n' >"$work/capital/Kustomization"
+# A symlink to a directory with its own kustomization, outside the tree.
+mkdir -p "$work/elsewhere"
+printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: from-outside}\n' >"$work/elsewhere/cm.yaml"
+printf 'resources: [cm.yaml]\n' >"$work/elsewhere/kustomization.yaml"
+cp -R "$work/k" "$work/linked"; ln -s "$work/elsewhere" "$work/linked/extdir"
+printf 'resources: [task.yaml, deploy.yaml, extdir]\n' >"$work/linked/kustomization.yaml"
 # A YAML escape spells :// without the characters.
 cp -R "$work/k" "$work/escaped"
 printf 'resources: [task.yaml, deploy.yaml, "https:\\/\\/example.invalid/cm.yaml"]\n' >"$work/escaped/kustomization.yaml"
@@ -158,6 +164,7 @@ check "a sidecar the transformer cannot reach" fail "$work/sidecar" "$ALL_CM" "$
 check "a directory that reaches outside"       fail "$work/outside" "$ALL_CM" "$ALL_BR" "refers outside itself"
 check "a remote resource by URL"               fail "$work/url" "$ALL_CM" "$ALL_BR" "refers to a remote resource"
 check "a Kustomization file that reaches outside" fail "$work/capital" "$ALL_CM" "$ALL_BR" "refers outside itself"
+check "a symlink to a directory outside"       fail "$work/linked" "$ALL_CM" "$ALL_BR" "contains a symlink"
 check "a URL written with YAML escapes"        fail "$work/escaped" "$ALL_CM" "$ALL_BR" "backslash escape"
 check "a remote base with no scheme"           fail "$work/remote" "$ALL_CM" "$ALL_BR" "transport 'https' not allowed"
 check "the real infrastructure/"               pass "$here/../infrastructure" "$ALL_CM" "$ALL_BR" "image: $R/pypiserver@$D1"

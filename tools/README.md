@@ -27,7 +27,8 @@ out, so what you reviewed is what is built). It prints
 for each and records the digests in ConfigMap `clavis-tool-images`, keeping
 the digest it replaces as `<name>-previous` so pods still running it are
 admitted until the next apply. To stop admitting a replaced digest at once (a
-vulnerable or suspect build), delete that key:
+vulnerable or suspect build), delete that key. New pods of that digest are
+then refused; running ones keep running until you restart them:
 
 ```bash
 oc patch configmap clavis-tool-images -n clavis-tools --type merge -p '{"data":{"syft-previous":null}}'

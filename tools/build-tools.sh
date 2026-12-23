@@ -98,10 +98,10 @@ done
 # of the old digest that restarts before the re-apply is not refused.
 if [[ ${#built[@]} -gt 0 ]]; then
   patch=$(printf '%s\n' "${built[@]}" |
-    jq -Rn --arg rev "$rev" --argjson cur "$current" '
+    jq -Rn --arg rev "$rev" --argjson cur "$current" --arg prefix "$REGISTRY/$NS/" '
       [inputs | split("\t") | .[0] as $t | .[1] as $ref |
         {($t): $ref, ($t + "-commit"): $rev} +
-        (if ($cur[$t] // "") != $ref and (($cur[$t] // "") | test("^[^@]+/" + $t + "@sha256:[0-9a-f]{64}$"))
+        (if ($cur[$t] // "") != $ref and (($cur[$t] // "") | startswith($prefix + $t + "@")) and (($cur[$t] // "") | test("@sha256:[0-9a-f]{64}$"))
          then {($t + "-previous"): $cur[$t]} else {} end)]
       | add | {data: .}')
   # The ConfigMap ships (empty) with `oc apply -k tools/`.

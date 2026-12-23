@@ -22,19 +22,6 @@ for c in oc jq; do command -v "$c" >/dev/null || die "$c is required"; done
 dir=${1:-}
 [[ -n $dir && -d $dir ]] || die "usage: $0 <kustomize-dir>"
 abs=$(cd "$dir" && pwd)
-# The directory is copied, so it must not reach outside itself, and nothing
-# is fetched from the network: the render below also runs with no route out.
-# Every file kustomize reads as a kustomization: all three names it accepts.
-kfiles=$(find "$abs" -type f \( -name kustomization.yaml -o -name kustomization.yml -o -name Kustomization \))
-refs=""
-while IFS= read -r f; do
-  [[ -n $f ]] || continue
-  refs+=$(grep -v '^[[:space:]]*#' "$f" || true)$'\n'
-done <<<"$kfiles"
-[[ $refs != *../* ]] || die "$dir refers outside itself (../); render a self-contained directory"
-[[ $refs != *://* ]] || die "$dir refers to a remote resource (://); render a self-contained directory"
-# A YAML escape (\/, \x2f) could spell :// without the characters above.
-[[ $refs != *\\* ]] || die "$dir has a backslash escape in a kustomization; write paths plainly"
 
 data=$(oc get configmap "$CM" -n "$NS" -o json | jq -ce '.data // {}') ||
   die "no ConfigMap $CM in $NS; run tools/build-tools.sh first"
@@ -47,6 +34,23 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp -R "$abs" "$work/base"
 mkdir "$work/overlay"
+
+# What renders is the copy, so the copy is what gets checked: it must not
+# reach outside itself, and nothing is fetched (the render also runs with no
+# route out). cp -R keeps symlinks as links, and a link to a directory would
+# bring in a kustomization from anywhere on disk, so no symlink is allowed.
+[[ -z $(find "$work/base" -type l -print) ]] || die "$dir contains a symlink; render a plain directory"
+# Every file kustomize reads as a kustomization: all three names it accepts.
+kfiles=$(find "$work/base" -type f \( -name kustomization.yaml -o -name kustomization.yml -o -name Kustomization \))
+refs=""
+while IFS= read -r f; do
+  [[ -n $f ]] || continue
+  refs+=$(grep -v '^[[:space:]]*#' "$f" || true)$'\n'
+done <<<"$kfiles"
+[[ $refs != *../* ]] || die "$dir refers outside itself (../); render a self-contained directory"
+[[ $refs != *://* ]] || die "$dir refers to a remote resource (://); render a self-contained directory"
+# A YAML escape (\/, \x2f) could spell :// without the characters above.
+[[ $refs != *\\* ]] || die "$dir has a backslash escape in a kustomization; write paths plainly"
 
 # Kustomize rewrites Deployment containers by default; Tekton steps need a field spec.
 cat >"$work/overlay/tekton-images.yaml" <<'EOF'
