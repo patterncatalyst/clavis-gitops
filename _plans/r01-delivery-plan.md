@@ -114,10 +114,15 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
 - [~] **Signing**: Chains config in `infrastructure/tektonconfig.yaml`
   (x509 key signer, image signatures + PipelineRun provenance in OCI, TaskRun
   attestations off, in-toto/SLSA v0.2, transparency off), applied live
-  (first apply needs --force-conflicts). Key generated from the operator's own
-  shell into signing-secrets (cosign prompts for a password). Chains did not
-  load the key until `oc rollout restart deploy/tekton-chains-controller`
-  ("no valid private key found"); documented in the infra README.
+  (first apply needs --force-conflicts). Key: 2026-12-23 owner chose an
+  openssl ECDSA P-256 key (`infrastructure/signing-key.sh`, x509.pem +
+  cosign.pub) over `cosign generate-key-pair`: workshop users have no
+  password manager, one fewer tool for setup, and cosign's key encryption
+  (scrypt + NaCl secretbox) is not FIPS-approved. Proven live: Chains signs,
+  `cosign verify` accepts, bootstrap.sh trusts the new key. Chains loads the
+  key only at startup and the operator reverts `oc rollout restart` (same pod
+  hash, empty mount, "no valid private key found"), so the script deletes the
+  pod.
   - Trust-model finding (live): Chains signs the image from ANY TaskRun or
     PipelineRun whose results name it; running `clavis-emit-image` alone got
     sha256:09a26492... signed. TaskRun storage "" stops TaskRun attestations

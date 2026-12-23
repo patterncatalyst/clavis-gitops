@@ -28,7 +28,8 @@ infrastructure/verify-signing.sh     # after the signing key exists; add an imag
 | `networkpolicy-highside-ingress.yaml` | Denies ingress to `clavis-highside` except from the same namespace, and lets the router reach only the mirror pod |
 | `admission-highside.yaml` | Admission policies: a high-side BuildRun names a Build, runs as `clavis-builder` and overrides nothing; a high-side Build uses the gated `buildah-airgap` strategy |
 | `admission-pipelines.yaml` | Admission policies: in the clavis namespaces only `clavis-release-admins`, `system:masters` or Argo CD write Pipelines, Tasks, StepActions, Builds and BuildStrategies; `clavis-*` Pipeline names are reserved for those namespaces; a run of a `clavis-*` pipeline must be in one, reference the Pipeline by name, use the cluster's Central and registry, and override no pod template, task spec, `managedBy` or ServiceAccount; no run may resolve a Pipeline out of a clavis namespace |
-| `tektonconfig.yaml` | TektonConfig settings, applied server-side so only these fields are owned here. Chains: cosign key signer (x509), image signatures and PipelineRun provenance stored in the OCI registry, no TaskRun attestations, no transparency log. Resolvers: git, hub, bundles and http off for the whole cluster; the cluster resolver may not read from the clavis namespaces. Keep every TektonConfig setting in this file: a second server-side apply under the same field manager drops the fields this one owns |
+| `tektonconfig.yaml` | TektonConfig settings, applied server-side so only these fields are owned here. Chains: key signer (x509), image signatures and PipelineRun provenance stored in the OCI registry, no TaskRun attestations, no transparency log. Resolvers: git, hub, bundles and http off for the whole cluster; the cluster resolver may not read from the clavis namespaces. Keep every TektonConfig setting in this file: a second server-side apply under the same field manager drops the fields this one owns |
+| `signing-key.sh` | The key Chains signs with: an ECDSA P-256 key made by openssl, written to `openshift-pipelines/signing-secrets` as `x509.pem` with its public half as `cosign.pub`, then the Chains controller pod is recreated and checked for the key. Refuses to replace a key without `--replace`. `test-signing-key.sh` runs its cases offline |
 | `registry-auth.sh` | Secret `clavis-registry-auth` in each build namespace: a bound token for a registry-scoped ServiceAccount (`clavis-registry` in `clavis`, `clavis-builder` in `clavis-highside`), 7 days by default (`REGISTRY_TOKEN_DAYS`), as `.dockerconfigjson` and `config.json`, so syft can read the image and oras can push the SBOM. The expiry is in annotation `clavis.patterncatalyst.io/expires`. Re-run to rotate; deleting the ServiceAccount revokes a token early |
 | `verify-pipeline-identity.sh` | 36 checks: the release-admins Group has members (or equals `RELEASE_ADMINS`); server-side dry runs show the `pipeline` ServiceAccount cannot change, add or delete definitions or their owner references and finalizers while a release admin and the namespace controller can; a `clavis-*` Pipeline cannot be created elsewhere; a run cannot claim a `clavis-*` pipeline through an inline spec, a resolver, its name, a label or v1beta1, and cannot redirect the scan gate, the image push, its pods, its controller (`managedBy`) or its ServiceAccount, and a high-side run must name `clavis-builder`; no run resolves a Pipeline from a clavis namespace; a pending run cannot be relabelled; the live resolver settings are off and blocked. Each denial must carry the message of the rule under test |
 | `verify-signing.sh` | 8 checks on the Chains settings, the key Secret (names only) and that build ServiceAccounts cannot get, list or watch it; given an image, 3 more: `cosign verify --key`, signed provenance from a PipelineRun of the gated pipeline in which the scan gate succeeded, and a throwaway key rejected. `--key <file>` verifies against a public key you hold |
@@ -108,21 +109,24 @@ shell in the step that produces its value:
 
 | Secret | Namespace | Created by |
 |---|---|---|
-| `signing-secrets` | `openshift-pipelines` | `cosign generate-key-pair k8s://openshift-pipelines/signing-secrets` when Tekton Chains is configured |
+| `signing-secrets` | `openshift-pipelines` | `infrastructure/signing-key.sh` when Tekton Chains is configured |
 | `stackrox-roxctl-token` (key `token`) | each lane namespace | `stackrox/bootstrap.sh`: one Central API token per lane, "Continuous Integration" role, 90 days |
 | `clavis-registry-auth` | each lane namespace | `infrastructure/registry-auth.sh`: a bound ServiceAccount token for the internal registry, 7 days |
 
-The Pipelines operator creates `signing-secrets` empty, and cosign fills it in.
-cosign prompts for a password that encrypts the private key; keep it in your
-password manager. cosign also stores that password in the Secret as
-`cosign.password`, so anyone who can read Secrets in `openshift-pipelines`, or
-read etcd, holds the key: encrypt etcd, or use a KMS-backed signer, in
-production. The Chains controller does not reload the key on its own, so
-restart it afterwards:
+The Pipelines operator creates `signing-secrets` empty, and `signing-key.sh`
+fills it in:
 
 ```bash
-oc rollout restart deploy/tekton-chains-controller -n openshift-pipelines
+infrastructure/signing-key.sh
 ```
+
+The private key is held in the script's memory and reaches `oc` through a
+pipe, so it never lands on disk or on a command line. Chains reads it
+unencrypted, so there is no password to keep: anyone who can read Secrets in
+`openshift-pipelines`, or read etcd, holds the key. Encrypt etcd, or use a
+KMS-backed signer, in production. Chains loads the key only at startup, and
+the Pipelines operator reverts `oc rollout restart` on its Deployment, so the
+script deletes the controller pod and waits until the new one has the key.
 
 ## What a signature proves
 

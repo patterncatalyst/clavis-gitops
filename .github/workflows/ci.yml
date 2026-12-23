@@ -37,6 +37,8 @@ jobs:
           bootstrap/test-install-operators.sh
       - name: Tool images applied by recorded digest (offline)
         run: tools/test-with-tool-images.sh
+      - name: Chains signing key (offline)
+        run: infrastructure/test-signing-key.sh
 
   ci-ok:
     if: always()

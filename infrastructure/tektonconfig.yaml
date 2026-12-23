@@ -1,7 +1,7 @@
 # TektonConfig settings this repository owns: Chains signing (spec.chain) and
 # remote resolution (spec.pipeline resolver fields).
 #
-# Tekton Chains: key-based cosign signing, image signatures and PipelineRun
+# Tekton Chains: key-based signing, image signatures and PipelineRun
 # provenance stored in the OCI registry next to the image, no transparency log.
 #
 # Values are pinned so a default changing in a later operator release cannot
@@ -12,10 +12,10 @@
 # TektonConfig setting in this one file: a second server-side apply under the
 # same field manager would drop the fields this file owns.
 #
-# - x509 signer: Chains signs with the cosign key pair in the Secret
-#   openshift-pipelines/signing-secrets (cosign.key, cosign.password,
-#   cosign.pub). No Secret value is in this repository; create it from your own
-#   shell with `cosign generate-key-pair k8s://openshift-pipelines/signing-secrets`.
+# - x509 signer: Chains signs with the ECDSA key in the Secret
+#   openshift-pipelines/signing-secrets (x509.pem, with its public half in
+#   cosign.pub). No Secret value is in this repository; create the key with
+#   infrastructure/signing-key.sh.
 # - TaskRun attestations off (taskrun storage and signer empty). Provenance is
 #   written for PipelineRuns only, so it names the pipeline and the result of
 #   every task in it.

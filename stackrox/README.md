@@ -83,9 +83,10 @@ signed provenance for that.
 
 ## Rotation and residual risks
 
-- **Chains key.** After `cosign generate-key-pair` replaces the key, re-run
-  `bootstrap.sh`: it sees the new `cosign.pub`, points `clavis-chains` at it,
-  and images signed with the old key stop being admitted.
+- **Chains key.** After `infrastructure/signing-key.sh --replace` replaces the
+  key, re-run `bootstrap.sh`: it sees the new `cosign.pub`, points
+  `clavis-chains` at it, and images signed with the old key stop being
+  admitted.
 - **API tokens.** `ROTATE_TOKEN=1 stackrox/bootstrap.sh` mints a new token per
   lane and revokes the ones it replaces. Each Secret records its expiry in
   annotation `clavis.patterncatalyst.io/expires`; `verify-stackrox.sh` warns
