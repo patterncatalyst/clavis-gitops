@@ -34,7 +34,7 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
 
 - [x] **Operators**: installed live and formalized in `operators/`:
   openshift-pipelines-operator-rh v1.25.0 (bundles Shipwright),
-  openshift-gitops-operator v1.23.0, rhacs-operator v5.0.2, all CSV Succeeded.
+  openshift-gitops-operator v1.23.1 (moved from v1.23.0 on 2026-12-23), rhacs-operator v5.0.2, all CSV Succeeded.
   TektonConfig Ready. Argo CD up in openshift-gitops. roxctl 5.0.2 installed.
   - [x] `bootstrap/install-operators.sh`: reads pins from the manifests,
     checks the named catalog serves the pinned CSV in the pinned channel,
@@ -45,6 +45,12 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
     Idempotent path verified live. The approval gate has 10 offline cases in
     `bootstrap/test-install-operators.sh` (mutation-checked); the fresh-install
     path itself has not run end to end.
+  - [x] Fresh-install path run end to end (2026-12-23, new CRC 4.22.14):
+    gitops installed at v1.23.0, then the pipelines plan also carried a
+    pending gitops v1.23.1 (the catalog head had moved) and the script
+    refused it as designed. Pin moved to v1.23.1 by the script's "Moving a
+    pin" steps (delete Subscription + old CSV); the re-run approved one plan
+    holding gitops v1.23.1 + pipelines v1.25.0 (both pinned), then rhacs.
   - [ ] OTel operator Subscription: added in the observability phase.
 - [x] **Infrastructure** (`infrastructure/`), applied live:
   - namespaces `clavis` (low side) and `clavis-highside` (high side);
@@ -274,9 +280,26 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
   in both lanes' tasks; exclude `image-registry.*` from the Tekton image regex.
 - [ ] Provenance for tool images: sign or attest the `tools-builder` BuildRuns
   and verify before a digest may be pinned.
-- [ ] `verify-tools.sh` preflight: every pinned tool digest exists in
-  clavis-tools (a fresh cluster has none until build-tools.sh runs).
+- [x] Tool images per cluster (owner decision 2026-12-23): the fresh cluster
+  showed the committed syft/oras/pypiserver digests existed only in the old
+  cluster's registry, and builds are not byte-reproducible (RPM errata), so a
+  reader's cluster could never match git. Git now names them without a
+  digest; `build-tools.sh` records each built digest in ConfigMap
+  `clavis-tool-images` (clavis-tools, lanes pull-only), and
+  `tools/with-tool-images.sh <dir> | oc apply -f -` renders the lanes' tekton/
+  and infrastructure/ with those digests, failing closed on any clavis-tools
+  image left without one (10 offline cases, mutation-checked, in CI). The run
+  still cannot choose its tool image: it stays in the Task, which only
+  release admins write. Replaces the verify-tools preflight.
+- [x] `stackrox/bootstrap.sh` roxctl/Central version check never ran:
+  `roxctl version --json` reports only the client (no CentralVersion key), so
+  it always fell through to a warning. Now reads Central's version from
+  `/v1/metadata` and stops on a mismatch or an unreadable version.
 - [ ] Air gap: an ImageDigestMirrorSet for the registry.redhat.io tool images.
+- [ ] Renovate is configured (renovate.json in all four repos, CI checks it
+  parses) but not running: no workflow, no app, no Renovate PR ever. Every pin
+  bump so far was by hand. Decide hosted app versus self-hosted (Action, or a
+  CronJob on the cluster for the air-gap story) when slice E is planned.
 - [ ] Python scan-gate: the same `roxctl version` check as Java (needs a
   script step). `ROXCTL_EXPECTED` sits next to the image digest in the Java
   task; bump both together (Renovate group or a CI check).
