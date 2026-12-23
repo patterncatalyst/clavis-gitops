@@ -282,6 +282,16 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
   task; bump both together (Renovate group or a CI check).
 - [ ] Demos: `|| true` after `--showlog` in the negative run in case a newer
   tkn starts exiting non-zero on a failed run.
+- [ ] clavis-python Containerfile: add `:tag` hints before the two base
+  digests (as clavis-java has) so Renovate's UBI regex tracks them; today it
+  matches neither line. Extend `verify-image.sh`-style checks to Python too.
+- [ ] clavis-python shutdown: with no reachable collector the OTLP exporter
+  retries past SIGTERM (podman stop needed SIGKILL after 10 s once spans
+  existed). Set `OTEL_EXPORTER_OTLP_TIMEOUT` and/or a shorter export timeout
+  so a pod with a down collector still stops inside its grace period.
+- [x] clavis-java `verify-image.sh` accepted only `name@sha256:` and failed on
+  the `:1.24@sha256:` hints added for Renovate (CI would have failed on the
+  PR); regex now allows an optional tag before the required digest.
 
 ## Resource watch (top risk)
 
