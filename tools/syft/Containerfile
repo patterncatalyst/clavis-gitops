@@ -1,0 +1,25 @@
+# Syft on UBI: the upstream release binary, checksum-verified, on ubi-minimal.
+# The pipeline's SBOM step runs `syft registry:<repo>@<digest>`.
+# Bump SYFT_VERSION and SYFT_SHA256 together, from the release's
+# syft_<version>_checksums.txt.
+ARG UBI_MINIMAL=registry.access.redhat.com/ubi10/ubi-minimal:10.3@sha256:370f1ad9dd0476c032fd13e8d62804ae1d076721300eaa28146ca4c9a9fe0686
+
+FROM ${UBI_MINIMAL} AS fetch
+# linux_amd64 only: OpenShift Local on x86_64. An arm64 cluster needs the
+# linux_arm64 archive and its checksum.
+ARG SYFT_VERSION=1.58.0
+ARG SYFT_SHA256=8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8
+RUN microdnf -y install --setopt=install_weak_deps=0 tar gzip && microdnf clean all
+RUN curl -fsSL --proto '=https' --proto-redir '=https' -o /tmp/syft.tar.gz \
+      "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz" \
+ && echo "${SYFT_SHA256}  /tmp/syft.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/syft.tar.gz -C /usr/local/bin syft \
+ && /usr/local/bin/syft version
+
+FROM ${UBI_MINIMAL}
+# Same rule as the application images: ship the RPM fixes released since the
+# base digest was built.
+RUN microdnf -y upgrade --refresh --setopt=install_weak_deps=0 && microdnf clean all
+COPY --from=fetch /usr/local/bin/syft /usr/local/bin/syft
+USER 65532
+ENTRYPOINT ["/usr/local/bin/syft"]

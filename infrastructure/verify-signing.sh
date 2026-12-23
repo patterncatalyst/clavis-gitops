@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Prove Tekton Chains signs with the cluster's cosign key, that the key is out
+# Prove Tekton Chains signs with the cluster's key, that the key is out
 # of reach of the build identities, and (given an image) that the image carries
 # provenance from the gated pipeline, not only a signature.
 #
 # Settings and key custody:
-#   1. image signatures and PipelineRun provenance use the cosign key (x509)
+#   1. image signatures and PipelineRun provenance use the x509 key signer
 #   2. signatures and provenance are stored in the OCI registry
 #   3. TaskRun attestations are off, so a bare TaskRun leaves no provenance
 #   4. the transparency log is off (an air-gapped cluster has no route to one)
-#   5. signing-secrets holds cosign.key, cosign.password and cosign.pub
+#   5. signing-secrets holds x509.pem and cosign.pub (signing-key.sh) and no
+#      cosign.key, so Chains has one key to sign with
 #   6-8. each build ServiceAccount cannot get, list or watch signing-secrets
 # With an image argument:
 #   9. `cosign verify --key` accepts the image's signature
@@ -34,7 +35,7 @@
 # --insecure-ignore-tlog skips only the transparency-log lookup.
 #
 # Exits 1 if any check fails, 2 on a usage or environment problem. Needs `jq`,
-# `cosign` and `oc` logged in as an admin who may impersonate ServiceAccounts.
+# `cosign`, `openssl` and `oc` logged in as an admin who may impersonate ServiceAccounts.
 # Prints Secret key names only, never values.
 set -euo pipefail
 
@@ -52,6 +53,7 @@ unset COSIGN_REPOSITORY COSIGN_KEY COSIGN_PASSWORD COSIGN_DOCKER_MEDIA_TYPES
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 2; }
 command -v jq >/dev/null || die "jq is required"
 command -v cosign >/dev/null || die "cosign is required"
+command -v openssl >/dev/null || die "openssl is required"
 oc whoami >/dev/null || die "oc is not logged in"
 
 key_ref="k8s://$CHAINS_NS/signing-secrets"
@@ -84,7 +86,7 @@ check "TaskRun attestations off" "$(field artifacts.taskrun.storage)" ''
 check "transparency log off" "$(field transparency.enabled)" 'false'
 keys=$(oc get secret signing-secrets -n "$CHAINS_NS" -o go-template='{{range $k, $v := .data}}{{$k}},{{end}}') ||
   die "secret $CHAINS_NS/signing-secrets not found"
-check "signing-secrets holds the key pair" "${keys%,}" 'cosign.key,cosign.password,cosign.pub'
+check "signing-secrets holds the key pair" "${keys%,}" 'cosign.pub,x509.pem'
 for sa in "${BUILD_SAS[@]}"; do
   got=()
   for verb in get list watch; do
@@ -135,12 +137,12 @@ if [[ -n "$image" ]]; then
   fi
   check "provenance from a gated $PIPELINE run" "$gated" 'gated'
 
-  # Throwaway key pair, encrypted with a random one-off password, deleted on exit.
-  if ! (cd "$tmp" && COSIGN_PASSWORD=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n') cosign generate-key-pair >"$tmp/gen.out" 2>&1) ||
-     [[ ! -s "$tmp/cosign.pub" ]]; then
+  # Public half of a throwaway P-256 key; the private half is never kept.
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 2>"$tmp/gen.out" |
+    openssl pkey -pubout >"$tmp/cosign.pub" 2>>"$tmp/gen.out" && [[ -s "$tmp/cosign.pub" ]] || {
     sed 's/^/      /' "$tmp/gen.out" | tail -3
     die "could not generate the throwaway key"
-  fi
+  }
   if run_cosign verify --key "$tmp/cosign.pub" --insecure-ignore-tlog "$ref" >"$tmp/wrong.out" 2>&1; then
     w=verified
   elif grep -qi 'no matching signatures' "$tmp/wrong.out"; then

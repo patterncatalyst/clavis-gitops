@@ -1,0 +1,14 @@
+# RHACS for the clavis supply chain. Apply as a cluster admin
+# (admission-rhacs.yaml refuses anyone else a Central or SecuredCluster; it is
+# also applied on its own before the operator, and listed here so it stays), then
+# run bootstrap.sh: the SecuredCluster needs a cluster registration secret from
+# the running Central first, and the trusted-signer policy needs the ID Central
+# gives the signature integration. See README.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - admission-rhacs.yaml
+  - admission-breakglass.yaml
+  - central.yaml
+  - policies/fixable-cve-build-gate.yaml

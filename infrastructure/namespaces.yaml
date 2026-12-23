@@ -4,6 +4,11 @@
 #                  (see networkpolicy-highside.yaml), so every input a build
 #                  fetches must come from the in-cluster registry or the
 #                  in-cluster PyPI mirror.
+# clavis-apps      delivery: where Argo CD runs the built applications. Only
+#                  images signed by the Chains key are admitted here (StackRox
+#                  policy in stackrox/policies/). The build namespaces run
+#                  unsigned tool images (buildah, syft, roxctl) and cannot be
+#                  held to that.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -17,3 +22,10 @@ metadata:
   name: clavis-highside
   labels:
     clavis.patterncatalyst.io/side: high
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: clavis-apps
+  labels:
+    clavis.patterncatalyst.io/side: delivery

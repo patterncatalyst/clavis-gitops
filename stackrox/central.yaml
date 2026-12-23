@@ -1,0 +1,58 @@
+# StackRox Central for the clavis supply chain, sized for one OpenShift Local
+# node. Pinned by the operator (rhacs-operator v5.0.2), so Central, Scanner V4
+# and roxctl 5.0.2 match.
+#   - egress Offline: Central never reaches the internet. Vulnerability data
+#     arrives as a bundle downloaded on the connected side and uploaded with
+#     `roxctl scanner upload-db` (bootstrap.sh); the same flow serves the
+#     air-gapped high side.
+#   - Scanner V4 only: the legacy StackRox Scanner is off.
+#   - Single replicas, trimmed requests and a 20Gi database claim; raise
+#     them on a real cluster.
+#   - The Route is for roxctl on the operator's machine. Pipeline runs use the
+#     service, central.stackrox.svc:443, which clavis-pipelinerun-identity
+#     requires.
+apiVersion: platform.stackrox.io/v1alpha1
+kind: Central
+metadata:
+  name: stackrox-central-services
+  namespace: stackrox
+spec:
+  egress:
+    connectivityPolicy: Offline
+  central:
+    telemetry:
+      enabled: false
+    exposure:
+      route:
+        enabled: true
+    resources:
+      requests: {cpu: 500m, memory: 2Gi}
+      limits: {cpu: "2", memory: 4Gi}
+    db:
+      # The default 100Gi claim is larger than the OpenShift Local disk, and
+      # the hostpath provisioner refuses it.
+      persistence:
+        persistentVolumeClaim: {size: 20Gi}
+      resources:
+        requests: {cpu: 500m, memory: 2Gi}
+        limits: {cpu: "2", memory: 4Gi}
+  configAsCode:
+    configAsCodeComponent: Enabled
+  scanner:
+    scannerComponent: Disabled
+  scannerV4:
+    scannerComponent: Enabled
+    indexer:
+      scaling: {autoScaling: Disabled, replicas: 1}
+      resources:
+        requests: {cpu: 500m, memory: 1536Mi}
+        limits: {cpu: "2", memory: 3Gi}
+    matcher:
+      scaling: {autoScaling: Disabled, replicas: 1}
+      resources:
+        requests: {cpu: 500m, memory: 2560Mi}
+        limits: {cpu: "2", memory: 5Gi}
+    db:
+      resources:
+        requests: {cpu: 300m, memory: 1Gi}
+        limits: {cpu: "1", memory: 2Gi}

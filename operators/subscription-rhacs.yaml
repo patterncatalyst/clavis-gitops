@@ -1,6 +1,13 @@
 # Red Hat Advanced Cluster Security (StackRox) operator.
 # Pinned to v5.0.2 so roxctl, Central, Scanner V4 and Sensor all match: the
 # roxctl client must equal the Central version. AllNamespaces install mode.
+# IGNORE_UNSAFE_RBAC: this OLM aggregates the StackRox APIs into the default
+# edit and admin roles and cannot turn that off, so the operator would refuse
+# every Central (CVE-2026-133354, RHSB-2026-022). stackrox/admission-rhacs.yaml
+# limits Central and SecuredCluster writes to cluster admins instead, as Red
+# Hat's KCS 7151037 prescribes. Apply that policy on its own BEFORE this
+# Subscription (`oc apply --server-side -f stackrox/admission-rhacs.yaml`), so
+# there is no moment when the operator ignores the RBAC and nothing guards it.
 apiVersion: operators.coreos.com/v1alpha1
 kind: Subscription
 metadata:
@@ -13,3 +20,7 @@ spec:
   sourceNamespace: openshift-marketplace
   installPlanApproval: Manual
   startingCSV: rhacs-operator.v5.0.2
+  config:
+    env:
+      - name: IGNORE_UNSAFE_RBAC
+        value: "true"

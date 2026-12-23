@@ -1,0 +1,72 @@
+# Who can decide which tool images the pipelines run.
+#
+# The lanes' tasks and the PyPI mirror run the digests recorded in ConfigMap
+# clavis-tool-images, and with-tool-images.sh trusts a digest only when a
+# Succeeded BuildRun here produced it from the recorded commit. Without this
+# policy anyone with `edit` in clavis-tools could rewrite the ConfigMap, or
+# create a Build and BuildRun of their own Containerfile, and the next apply
+# would run their image with the lanes' registry credentials.
+#
+# In clavis-tools, ConfigMap clavis-tool-images, Builds and BuildRuns are
+# written only by members of clavis-release-admins, system:masters, or the
+# Shipwright controller (for BuildRuns it reconciles or prunes). The namespace
+# controller and garbage collector may delete, so the namespace can be
+# removed. BuildRun status is a subresource that `edit` does not grant.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: clavis-tools-writers
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Equivalent
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["configmaps"]
+      - apiGroups: ["shipwright.io"]
+        apiVersions: ["v1beta1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["builds", "buildruns"]
+  matchConditions:
+    - name: tool-images-configmap-or-shipwright
+      expression: >-
+        request.resource.group == 'shipwright.io' || request.name == 'clavis-tool-images'
+  variables:
+    - name: releaseAdmin
+      expression: >-
+        has(request.userInfo.groups) &&
+        request.userInfo.groups.exists(g, g == 'clavis-release-admins' || g == 'system:masters')
+    # Shipwright ships inside OpenShift Pipelines (1.25) and runs as this
+    # account in openshift-pipelines, confirmed on the cluster; the OpenShift
+    # Builds operator would run it in openshift-builds instead.
+    - name: controller
+      expression: >-
+        request.resource.resource == 'buildruns' && request.operation in ['UPDATE', 'DELETE'] &&
+        request.userInfo.username == 'system:serviceaccount:openshift-pipelines:shipwright-build-controller'
+    - name: cleanup
+      expression: >-
+        request.operation == 'DELETE' && request.userInfo.username in [
+          'system:serviceaccount:kube-system:namespace-controller',
+          'system:serviceaccount:kube-system:generic-garbage-collector']
+  validations:
+    - expression: "variables.releaseAdmin || variables.controller || variables.cleanup"
+      messageExpression: >-
+        'only clavis-release-admins may ' + request.operation.lowerAscii() + ' ' +
+        (request.resource.resource == 'configmaps' ? 'the tool-image record' : 'a ' + request.kind.kind) +
+        ' in clavis-tools'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: clavis-tools-writers
+spec:
+  policyName: clavis-tools-writers
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: ["clavis-tools"]

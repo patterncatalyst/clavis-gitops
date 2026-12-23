@@ -1,0 +1,40 @@
+# The cluster Central secures: Sensor, the admission controller and Collector.
+# Registered with a cluster registration secret (bootstrap.sh), not an init
+# bundle.
+#   - Admission control enforces deploy-time policies (the trusted-signer
+#     policy) on creates and updates, and fails closed: if the admission
+#     controller cannot answer, the request is refused. The break-glass
+#     annotation stays on so a release admin can recover a stuck deployment;
+#     admission-breakglass.yaml refuses it in clavis-apps to anyone else, and
+#     every use of it raises a violation in Central.
+#   - Scanner V4 for this cluster comes from Central's own install in the same
+#     namespace (AutoSense), so no second scanner is deployed.
+apiVersion: platform.stackrox.io/v1alpha1
+kind: SecuredCluster
+metadata:
+  name: stackrox-secured-cluster-services
+  namespace: stackrox
+spec:
+  clusterName: clavis-crc
+  centralEndpoint: central.stackrox.svc:443
+  admissionControl:
+    listenOnCreates: true
+    listenOnUpdates: true
+    listenOnEvents: true
+    enforcement: Enabled
+    failurePolicy: Fail
+    bypass: BreakGlassAnnotation
+    contactImageScanners: ScanIfMissing
+    timeoutSeconds: 20
+    replicas: 1
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {cpu: 500m, memory: 512Mi}
+  sensor:
+    resources:
+      requests: {cpu: 300m, memory: 1Gi}
+      limits: {cpu: "1", memory: 2Gi}
+  scanner:
+    scannerComponent: Disabled
+  scannerV4:
+    scannerComponent: AutoSense

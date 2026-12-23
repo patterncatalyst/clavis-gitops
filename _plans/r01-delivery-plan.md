@@ -34,7 +34,7 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
 
 - [x] **Operators**: installed live and formalized in `operators/`:
   openshift-pipelines-operator-rh v1.25.0 (bundles Shipwright),
-  openshift-gitops-operator v1.23.0, rhacs-operator v5.0.2, all CSV Succeeded.
+  openshift-gitops-operator v1.23.1 (moved from v1.23.0 on 2026-12-23), rhacs-operator v5.0.2, all CSV Succeeded.
   TektonConfig Ready. Argo CD up in openshift-gitops. roxctl 5.0.2 installed.
   - [x] `bootstrap/install-operators.sh`: reads pins from the manifests,
     checks the named catalog serves the pinned CSV in the pinned channel,
@@ -45,6 +45,12 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
     Idempotent path verified live. The approval gate has 10 offline cases in
     `bootstrap/test-install-operators.sh` (mutation-checked); the fresh-install
     path itself has not run end to end.
+  - [x] Fresh-install path run end to end (2026-12-23, new CRC 4.22.14):
+    gitops installed at v1.23.0, then the pipelines plan also carried a
+    pending gitops v1.23.1 (the catalog head had moved) and the script
+    refused it as designed. Pin moved to v1.23.1 by the script's "Moving a
+    pin" steps (delete Subscription + old CSV); the re-run approved one plan
+    holding gitops v1.23.1 + pipelines v1.25.0 (both pinned), then rhacs.
   - [ ] OTel operator Subscription: added in the observability phase.
 - [x] **Infrastructure** (`infrastructure/`), applied live:
   - namespaces `clavis` (low side) and `clavis-highside` (high side);
@@ -108,10 +114,15 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
 - [~] **Signing**: Chains config in `infrastructure/tektonconfig.yaml`
   (x509 key signer, image signatures + PipelineRun provenance in OCI, TaskRun
   attestations off, in-toto/SLSA v0.2, transparency off), applied live
-  (first apply needs --force-conflicts). Key generated from the operator's own
-  shell into signing-secrets (cosign prompts for a password). Chains did not
-  load the key until `oc rollout restart deploy/tekton-chains-controller`
-  ("no valid private key found"); documented in the infra README.
+  (first apply needs --force-conflicts). Key: 2026-12-23 owner chose an
+  openssl ECDSA P-256 key (`infrastructure/signing-key.sh`, x509.pem +
+  cosign.pub) over `cosign generate-key-pair`: workshop users have no
+  password manager, one fewer tool for setup, and cosign's key encryption
+  (scrypt + NaCl secretbox) is not FIPS-approved. Proven live: Chains signs,
+  `cosign verify` accepts, bootstrap.sh trusts the new key. Chains loads the
+  key only at startup and the operator reverts `oc rollout restart` (same pod
+  hash, empty mount, "no valid private key found"), so the script deletes the
+  pod.
   - Trust-model finding (live): Chains signs the image from ANY TaskRun or
     PipelineRun whose results name it; running `clavis-emit-image` alone got
     sha256:09a26492... signed. TaskRun storage "" stops TaskRun attestations
@@ -167,9 +178,67 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
 - [x] Base pins bumped (ubi10/ubi 7494c76b, python-314-minimal a855d755,
   openjdk-25 9b2952a5, openjdk-25-runtime 21c2251e) in both Containerfiles, the
   Python Build's approved list, the SURVEYs and the pins chapter.
-- [ ] **StackRox**: Central + SecuredCluster; offline DB; policies-as-code
-  (fixable-CVE build gate, trusted-signers admission); image-integration; prove
-  the gate fails a vulnerable image and admission blocks an unsigned one.
+- [~] **StackRox** (`stackrox/`, branch feature/r01-stackrox): Central
+  (egress Offline, Scanner V4 only, 20Gi db claim) + SecuredCluster (admission
+  enforce, fail closed) live; offline bundle 5.0.2 loaded after checksum;
+  fixable-CVE build gate + trusted-signer (clavis-apps) policies as
+  SecurityPolicy CRs, accepted; bootstrap.sh + verify-stackrox.sh.
+  Live: unsigned image denied in clavis-apps (Deployment and bare pod); the
+  Chains-signed Java digest admitted, Central records VERIFIED by clavis-chains.
+  Findings:
+  (1) rhacs-operator 5.0.2 refuses every Central while OLM aggregates its APIs
+      into edit/admin (CVE-2026-133354, RHSB-2026-022); OLMConfig
+      roleAggregation.disable is not in OCP 4.22.14's OLM, so KCS 7151037:
+      VAP admission-rhacs.yaml + IGNORE_UNSAFE_RBAC on the Subscription +
+      delete/recreate the tainted Central. Same aggregation lets namespace
+      editors (incl. the pipeline SA) create Argo Applications/Rollouts: handle
+      in the delivery phase.
+  (2) default 100Gi central-db claim > CRC disk; hostpath refuses it.
+  (3) Central's cert names only central.stackrox(.svc); passthrough Route
+      routes by SNI, so curl needs a port-forward; roxctl via Route + --ca works
+      (service-identity check).
+  (4) "Image Signature Verified By" takes only the generated integration ID:
+      trusted-signer policy is a template applied by bootstrap.
+  (5) Central cannot read the internal registry (autogenerated integration
+      401): delegated scanning to the cluster + `roxctl image check --namespace
+      $(context.taskRun.namespace)` in both lanes' gate tasks.
+  (6) scan gate needed Central's CA: ConfigMap stackrox-central-ca mounted,
+      ROX_CA_CERT_FILE; insecure-skip-tls-verify param removed (both lanes).
+  (7) SBOM push: `oras attach` falls back to a tag index the OpenShift registry
+      rejects (image stream needs a platform per index entry) -> `oras push`
+      to `<repo>:sha256-<hex>.sbom` (cosign tag convention).
+  (8) registry credentials for syft/oras: infrastructure/registry-auth.sh mints
+      bound SA tokens (30 days) into clavis-registry-auth with both
+      `.dockerconfigjson` and `config.json`.
+  (9) matcher reloads the whole store after each upload (~30 min on CRC);
+      bootstrap records the loaded checksum and skips a repeat.
+  (10) delivery namespace clavis-apps (signed-only); build namespaces run
+      unsigned tool images and cannot carry the signer policy.
+  (11) every Java image failed the gate: the newest openjdk-25-runtime base
+      (2026-12-19) still ships sqlite-libs 3.46.1-7 (CVE-2026-154739/154740,
+      fixed in -8); r00 also glibc + shadow-utils. Owner chose RPM upgrade in
+      the runtime stage (`microdnf -y upgrade --refresh`); FROM lines now carry
+      `:1.24@sha256:` so Renovate's UBI regex matches (it never did before).
+  (12) CRC disk: OpenShift Virtualization + apa leftovers removed (owner: CRC
+      holds only the current project); /var 23G -> 38G free.
+  (13) UBI tool images (owner: no Ubuntu/Alpine): tools/ syft 1.58.0, oras
+      1.5.0 (checksum-verified release binaries on ubi10-minimal), pypiserver
+      2.4.3 (hashed wheels on python-314-minimal); namespace clavis-tools,
+      lanes pull-only; build-tools.sh builds them with Shipwright at a commit.
+      Smoke-tested locally; in-cluster build waits on this branch being pushed.
+  LIVE 2026-12-22, clavis-java 82b30cd (branch feature/r01-scan-gate-ca,
+  pushed, no PR): clavis-java-build-run-bwbsl green, digest
+  sha256:f838a602...; gate passed (only the LOW rpm-in-image policy), Chains
+  signed (.sig/.att), SBOM at sha256-<hex>.sbom; verify-stackrox 15/15;
+  verify-signing 11/11 incl. check 10 (gated provenance).
+  Negative LIVE: clavis-java-build-run-hdlfk at cf2fff0 (no RPM upgrade):
+  scan-gate Failed on sqlite-libs (clavis policy + default policy), emit-image
+  skipped, no .sig/.att for sha256:4d24c8a4..., and a Deployment of that digest
+  in clavis-apps is denied "clavis: image not signed by the Chains key".
+  Remaining: tool images
+  built in-cluster and pinned in the tasks + pypi-mirror (ose-cli for oc);
+  Python lane gate on clavis-highside; chapter 14 written (RHACS operator vs
+  "upstream StackRox" wording to settle with the owner).
 - [ ] **Delivery and observability**: Argo AppProject + Application (by digest);
   a dedicated AppProject limited to the clavis repos and namespaces (the
   admission exemption trusts the default instance's application controller),
@@ -208,6 +277,62 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
   `clavis-builder`.
 - [x] Lane `ubi10/ubi-minimal:10.3` digest pin was behind; bumped.
 - [x] All Containerfile base pins bumped (see Signing).
+- [x] Tool images pinned (2026-12-22): syft/oras/pypiserver from `tools/` at
+  7b9cbd7, Red Hat ose-cli 4.22 and roxctl 5.0.2 by index digest. Java run
+  7mlv8 green and signed with all of them; pypi-mirror rolled out on UBI.
+- [ ] Renovate: regex managers for the `tools/*/Containerfile` ARG versions and
+  checksums and `ARG UBI_MINIMAL`; a manager for the registry.redhat.io digests
+  in both lanes' tasks; exclude `image-registry.*` from the Tekton image regex.
+- [ ] Provenance for tool images: sign or attest the `tools-builder` BuildRuns
+  and verify before a digest may be pinned.
+- [x] Tool images per cluster (owner decision 2026-12-23): the fresh cluster
+  showed the committed syft/oras/pypiserver digests existed only in the old
+  cluster's registry, and builds are not byte-reproducible (RPM errata), so a
+  reader's cluster could never match git. Git now names them without a
+  digest; `build-tools.sh` records each built digest in ConfigMap
+  `clavis-tool-images` (clavis-tools, lanes pull-only), and
+  `tools/with-tool-images.sh <dir> | oc apply -f -` renders the lanes' tekton/
+  and infrastructure/ with those digests, failing closed on any clavis-tools
+  image left without one (10 offline cases, mutation-checked, in CI). The run
+  still cannot choose its tool image: it stays in the Task, which only
+  release admins write. Replaces the verify-tools preflight.
+- [x] `stackrox/bootstrap.sh` roxctl/Central version check never ran:
+  `roxctl version --json` reports only the client (no CentralVersion key), so
+  it always fell through to a warning. Now reads Central's version from
+  `/v1/metadata` and stops on a mismatch or an unreadable version.
+- [ ] Air gap: an ImageDigestMirrorSet for the registry.redhat.io tool images.
+- [ ] Renovate is configured (renovate.json in all four repos, CI checks it
+  parses) but not running: no workflow, no app, no Renovate PR ever. Every pin
+  bump so far was by hand. Decide hosted app versus self-hosted (Action, or a
+  CronJob on the cluster for the air-gap story) when slice E is planned.
+- [ ] Python scan-gate: the same `roxctl version` check as Java (needs a
+  script step). `ROXCTL_EXPECTED` sits next to the image digest in the Java
+  task; bump both together (Renovate group or a CI check).
+- [ ] Demos: `|| true` after `--showlog` in the negative run in case a newer
+  tkn starts exiting non-zero on a failed run.
+- [x] 2026-12-23 dual delta review (secops 0 BLOCK, devops 6 FIX), owner chose
+  all FIX + all TRACK: crypto.py OverflowError on offsets past 2**63;
+  verify-image.sh case-insensitive FROM and stage-only `--from`/`from=`
+  (labelled a lint; the Python lane's buildah gate is the enforcement);
+  with-tool-images.sh binds a digest to the BuildRun's repo URL, contextDir,
+  strategy and label (shared `tools/common.sh`), refuses `://` resources and
+  renders with no network route; build-tools.sh keeps `<tool>-previous`;
+  `tools/verify-tool-images.sh` proves both policies live (19 pass, 3 skip
+  until the tools are built); demo-01 creates clavis-release-admins.
+- [ ] Delivery: Argo CD cannot render `infrastructure/` or the lanes'
+  `tekton/` without with-tool-images.sh (the policy refuses an undigested
+  tool image). Decide in the delivery phase: a config-management plugin that
+  runs the helper, or Argo syncing a rendered branch.
+- [ ] clavis-python Containerfile: add `:tag` hints before the two base
+  digests (as clavis-java has) so Renovate's UBI regex tracks them; today it
+  matches neither line. Extend `verify-image.sh`-style checks to Python too.
+- [ ] clavis-python shutdown: with no reachable collector the OTLP exporter
+  retries past SIGTERM (podman stop needed SIGKILL after 10 s once spans
+  existed). Set `OTEL_EXPORTER_OTLP_TIMEOUT` and/or a shorter export timeout
+  so a pod with a down collector still stops inside its grace period.
+- [x] clavis-java `verify-image.sh` accepted only `name@sha256:` and failed on
+  the `:1.24@sha256:` hints added for Renovate (CI would have failed on the
+  PR); regex now allows an optional tag before the required digest.
 
 ## Resource watch (top risk)
 

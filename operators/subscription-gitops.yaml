@@ -13,4 +13,4 @@ spec:
   source: redhat-operators
   sourceNamespace: openshift-marketplace
   installPlanApproval: Manual
-  startingCSV: openshift-gitops-operator.v1.23.0
+  startingCSV: openshift-gitops-operator.v1.23.1

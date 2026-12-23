@@ -21,5 +21,5 @@ Notes:
 - uv: installed locally (pin exact version in each repo's lockfile).
 
 Operator CSVs, installed on the live cluster and pinned in operators/ (Manual approval, startingCSV):
-- OpenShift Pipelines 1.25.0 (with Tekton Chains 0.30 and Shipwright 0.20), OpenShift GitOps 1.23.0, RHACS 5.0.2
+- OpenShift Pipelines 1.25.0 (with Tekton Chains 0.30 and Shipwright 0.20), OpenShift GitOps 1.23.1, RHACS 5.0.2
 - Still to record: Argo Rollouts and OpenTelemetry, with the delivery phase that installs them
