@@ -14,13 +14,10 @@
 # the clavis-buildah ClusterBuildStrategy (clavis-java/shipwright/), git and jq.
 set -euo pipefail
 
-NS="clavis-tools"
+# shellcheck source=tools/common.sh
+. "$(dirname "$0")/common.sh"   # NS, CM, REGISTRY, GIT_URL, STRATEGY, TOOL_LABEL, TOOLS
 SA="tools-builder"
-GIT_URL=https://github.com/patterncatalyst/clavis-gitops
-REGISTRY=image-registry.openshift-image-registry.svc:5000
-ALL_TOOLS=(syft oras pypiserver)
 TIMEOUT_SECONDS=1200
-CM=clavis-tool-images
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 2; }
 for c in oc jq git; do command -v "$c" >/dev/null || die "$c is required"; done
@@ -32,10 +29,10 @@ shift
 here=$(git -C "$(dirname "$0")" rev-parse HEAD)
 [[ $here == "$rev" ]] || die "checked-out commit is $here, not $rev; build what you reviewed"
 git -C "$(dirname "$0")" diff --quiet HEAD -- . || die "tools/ has uncommitted changes; commit and push them first"
-tools=("${ALL_TOOLS[@]}")
+tools=("${TOOLS[@]}")
 if [[ $# -gt 0 ]]; then
   for t in "$@"; do
-    [[ " ${ALL_TOOLS[*]} " == *" $t "* ]] || die "unknown tool '$t' (one of: ${ALL_TOOLS[*]})"
+    [[ " ${TOOLS[*]} " == *" $t "* ]] || die "unknown tool '$t' (one of: ${TOOLS[*]})"
   done
   tools=("$@")
 fi
@@ -45,13 +42,14 @@ echo "building ${tools[*]} from $GIT_URL at $rev"
 runs=()   # BuildRun names, in the same order as tools
 for t in "${tools[@]}"; do
   name=$(jq -n --arg t "$t" --arg url "$GIT_URL" --arg rev "$rev" --arg sa "$SA" \
+      --arg strategy "$STRATEGY" --arg label "$TOOL_LABEL" \
       --arg out "$REGISTRY/$NS/$t:${rev:0:12}" '
     {apiVersion: "shipwright.io/v1beta1", kind: "BuildRun",
-     metadata: {generateName: "\($t)-", labels: {"clavis.patterncatalyst.io/tool": $t}},
+     metadata: {generateName: "\($t)-", labels: {($label): $t}},
      spec: {serviceAccount: $sa,
        build: {spec: {
          source: {type: "Git", git: {url: $url, revision: $rev}, contextDir: "tools/\($t)"},
-         strategy: {name: "clavis-buildah", kind: "ClusterBuildStrategy"},
+         strategy: {name: $strategy, kind: "ClusterBuildStrategy"},
          paramValues: [{name: "dockerfile", value: "Containerfile"}],
          output: {image: $out}, timeout: "20m"}}}}' |
     oc create -n "$NS" -f - -o jsonpath='{.metadata.name}')
@@ -92,10 +90,18 @@ for i in "${!tools[@]}"; do
 done
 
 # Record what was built, for with-tool-images.sh. Only tools that succeeded are
-# written; a failed tool keeps its previous digest, if any.
+# written; a failed tool keeps its previous digest, if any. A replaced digest
+# moves to <tool>-previous, which the admission policy still accepts, so a pod
+# of the old digest that restarts before the re-apply is not refused.
 if [[ ${#built[@]} -gt 0 ]]; then
+  current=$(oc get configmap "$CM" -n "$NS" -o json | jq -c '.data // {}') ||
+    die "no ConfigMap $CM in $NS; run oc apply -k tools/ first"
   patch=$(printf '%s\n' "${built[@]}" |
-    jq -Rn --arg rev "$rev" '[inputs | split("\t") | {(.[0]): .[1], (.[0] + "-commit"): $rev}] | add | {data: .}')
+    jq -Rn --arg rev "$rev" --argjson cur "$current" '
+      [inputs | split("\t") | .[0] as $t | .[1] as $ref |
+        {($t): $ref, ($t + "-commit"): $rev} +
+        (if ($cur[$t] // "") != "" and $cur[$t] != $ref then {($t + "-previous"): $cur[$t]} else {} end)]
+      | add | {data: .}')
   # The ConfigMap ships (empty) with `oc apply -k tools/`.
   oc patch configmap "$CM" -n "$NS" --type merge -p "$patch" >/dev/null
   echo "recorded in configmap/$CM: $(printf '%s\n' "${built[@]}" | cut -f1 | tr '\n' ' ')"

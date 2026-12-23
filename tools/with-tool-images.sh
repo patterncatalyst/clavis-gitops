@@ -13,10 +13,8 @@
 # Usage: tools/with-tool-images.sh <kustomize-dir> | oc apply --server-side -f -
 set -euo pipefail
 
-REGISTRY=image-registry.openshift-image-registry.svc:5000
-NS=clavis-tools
-CM=clavis-tool-images
-TOOLS=(syft oras pypiserver)
+# shellcheck source=tools/common.sh
+. "$(dirname "$0")/common.sh"   # NS, CM, REGISTRY, GIT_URL, STRATEGY, TOOL_LABEL, TOOLS
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 2; }
 for c in oc jq; do command -v "$c" >/dev/null || die "$c is required"; done
@@ -24,9 +22,11 @@ for c in oc jq; do command -v "$c" >/dev/null || die "$c is required"; done
 dir=${1:-}
 [[ -n $dir && -d $dir ]] || die "usage: $0 <kustomize-dir>"
 abs=$(cd "$dir" && pwd)
-# The directory is copied, so it must not reach outside itself.
+# The directory is copied, so it must not reach outside itself, and nothing
+# is fetched from the network: the render below also runs with no route out.
 refs=$(grep -rhv --include='kustomization.y*ml' '^[[:space:]]*#' "$abs" || true)
 [[ $refs != *../* ]] || die "$dir refers outside itself (../); render a self-contained directory"
+[[ $refs != *://* ]] || die "$dir refers to a remote resource (://); render a self-contained directory"
 
 data=$(oc get configmap "$CM" -n "$NS" -o json | jq -ce '.data // {}') ||
   die "no ConfigMap $CM in $NS; run tools/build-tools.sh first"
@@ -58,23 +58,36 @@ verified=()   # clavis-tools/<tool>@<digest> for each recorded, BuildRun-backed 
       die "$(printf '%s key %s is not %s/%s/%s@sha256:<64 hex>: %q' "$CM" "$t" "$REGISTRY" "$NS" "$t" "$ref")"
     digest=${BASH_REMATCH[1]}
     # Identity, not only shape: a Succeeded BuildRun here must have produced
-    # this digest from the recorded commit (clavis-tools-writers limits who
-    # creates BuildRuns). An image pushed by hand has no such BuildRun.
+    # this digest from the recorded commit of this repository, with the tool's
+    # own context directory and the clavis strategy (clavis-tools-writers
+    # limits who creates BuildRuns). An image pushed by hand, or built from a
+    # fork (a fork shares commit SHAs) or another directory, has no such BuildRun.
     commit=$(jq -r --arg k "$t-commit" '.[$k] // empty' <<<"$data")
     [[ $commit =~ ^[0-9a-f]{40}$ ]] || die "$CM has no 40-hex $t-commit"
-    oc get buildrun -n "$NS" -l "clavis.patterncatalyst.io/tool=$t" -o json |
-      jq -e --arg d "$digest" --arg rev "$commit" '
+    oc get buildrun -n "$NS" -l "$TOOL_LABEL=$t" -o json |
+      jq -e --arg d "$digest" --arg rev "$commit" --arg url "$GIT_URL" \
+        --arg ctx "tools/$t" --arg strategy "$STRATEGY" --arg label "$TOOL_LABEL" --arg t "$t" '
         any(.items[];
           .status.output.digest == $d and
+          .metadata.labels[$label] == $t and
+          .spec.build.spec.source.git.url == $url and
           .spec.build.spec.source.git.revision == $rev and
+          .spec.build.spec.source.contextDir == $ctx and
+          .spec.build.spec.strategy.name == $strategy and
+          .spec.build.spec.strategy.kind == "ClusterBuildStrategy" and
           any(.status.conditions[]?; .type == "Succeeded" and .status == "True"))' >/dev/null ||
-      die "no Succeeded BuildRun in $NS built $t $digest from $commit; rebuild with tools/build-tools.sh"
+      die "no Succeeded BuildRun in $NS built $t $digest from $GIT_URL $commit (tools/$t, $STRATEGY); rebuild with tools/build-tools.sh"
     printf '  - name: %s/%s/%s\n    digest: %s\n' "$REGISTRY" "$NS" "$t" "$digest"
     verified+=("$NS/$t@$digest")
   done
 } >"$work/overlay/kustomization.yaml"
 
-out=$(oc kustomize "$work/overlay") || die "kustomize failed for $dir"
+# No route out: kustomize fetches remote bases over HTTPS or git, so both are
+# pointed at nothing (env -u, because Go falls back to no_proxy when NO_PROXY
+# is empty).
+out=$(env -u NO_PROXY -u no_proxy HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 \
+  https_proxy=http://127.0.0.1:9 http_proxy=http://127.0.0.1:9 GIT_ALLOW_PROTOCOL=file \
+  oc kustomize "$work/overlay") || die "kustomize failed for $dir"
 
 # Every clavis-tools reference in the output must be one verified above: this
 # catches a tool with no record, a tag, and a digest already written into a

@@ -66,17 +66,23 @@ variant() {
 }
 variant tagged "s|image: $R/syft\$|image: $R/syft:1.0|"
 variant stale "s|image: $R/syft\$|image: $R/syft@$D2|"
-# shellcheck disable=SC2016 # $a is sed's "append after the last line"
-variant sidecar '$a\
-  sidecars:\
-    - name: s\
-      image: '"$R/syft@$D2"
+cp -R "$work/k" "$work/sidecar"
+cat >>"$work/sidecar/task.yaml" <<EOF
+  sidecars:
+    - name: s
+      image: $R/syft@$D2
+EOF
 mkdir -p "$work/syft-only"
 printf 'resources: [task.yaml]\n' >"$work/syft-only/kustomization.yaml"
 printf 'apiVersion: tekton.dev/v1\nkind: Task\nmetadata: {name: s}\nspec:\n  steps:\n    - name: syft\n      image: %s/syft\n' "$R" \
   >"$work/syft-only/task.yaml"
 cp -R "$work/k" "$work/outside"
 printf '# comment with ../ is fine\nresources: [task.yaml, deploy.yaml, ../k/task.yaml]\n' >"$work/outside/kustomization.yaml"
+cp -R "$work/k" "$work/url"
+printf 'resources: [task.yaml, deploy.yaml, https://example.invalid/cm.yaml]\n' >"$work/url/kustomization.yaml"
+# A remote base with no scheme passes the text check; the render has no route out.
+cp -R "$work/k" "$work/remote"
+printf 'resources: [task.yaml, deploy.yaml, "github.com/example/repo//dir?ref=v1"]\n' >"$work/remote/kustomization.yaml"
 
 # cm <tool=digest>...: a record whose commits are all $REV
 cm() {
@@ -87,11 +93,16 @@ cm() {
   done
   jq -c '{data: .}' <<<"$out"
 }
-# br <tool> <digest> <revision> <True|False>: one BuildRun; pipe several into brs
+# br <tool> <digest> <revision> <True|False> [jq edit]: one BuildRun as
+# build-tools.sh creates it, optionally edited; pipe several into brs
 br() {
   jq -nc --arg t "$1" --arg d "$2" --arg rev "$3" --arg ok "$4" \
-    '{tool: $t, br: {spec: {build: {spec: {source: {git: {revision: $rev}}}}},
-      status: {output: {digest: $d}, conditions: [{type: "Succeeded", status: $ok}]}}}'
+    '{tool: $t, br: {metadata: {labels: {"clavis.patterncatalyst.io/tool": $t}},
+      spec: {build: {spec: {
+        source: {type: "Git", git: {url: "https://github.com/patterncatalyst/clavis-gitops", revision: $rev},
+                 contextDir: "tools/\($t)"},
+        strategy: {name: "clavis-buildah", kind: "ClusterBuildStrategy"}}}},
+      status: {output: {digest: $d}, conditions: [{type: "Succeeded", status: $ok}]}}} | .br |= ('"${5:-.}"')'
 }
 brs() { jq -sc .; }
 ALL_CM=$(cm "syft=$D1" "oras=$D2" "pypiserver=$D1")
@@ -129,11 +140,17 @@ check "no BuildRun for the digest"             fail "$K" "$ALL_CM" "$( { br oras
 check "BuildRun produced another digest"       fail "$K" "$ALL_CM" "$(with_syft "$D2" "$REV" True)" "$NOBR"
 check "BuildRun from another commit"           fail "$K" "$ALL_CM" "$(with_syft "$D1" "$REV2" True)" "$NOBR"
 check "BuildRun that failed"                   fail "$K" "$ALL_CM" "$(with_syft "$D1" "$REV" False)" "$NOBR"
+check "BuildRun from a fork"                   fail "$K" "$ALL_CM" "$(with_syft "$D1" "$REV" True '.spec.build.spec.source.git.url = "https://github.com/someone/clavis-gitops"')" "$NOBR"
+check "BuildRun of another directory"          fail "$K" "$ALL_CM" "$(with_syft "$D1" "$REV" True '.spec.build.spec.source.contextDir = "tools/oras"')" "$NOBR"
+check "BuildRun with another strategy"         fail "$K" "$ALL_CM" "$(with_syft "$D1" "$REV" True '.spec.build.spec.strategy.name = "buildah"')" "$NOBR"
+check "BuildRun labelled as another tool"      fail "$K" "$ALL_CM" "$(with_syft "$D1" "$REV" True '.metadata.labels["clavis.patterncatalyst.io/tool"] = "oras"')" "$NOBR"
 # The transformer replaces whatever tag or digest a matching image carries.
 check "manifest tag replaced by the record"    pass "$work/tagged" "$ALL_CM" "$ALL_BR" "image: $R/syft@$D1"
 check "stale digest replaced by the record"    pass "$work/stale" "$ALL_CM" "$ALL_BR" "image: $R/syft@$D1"
 check "a sidecar the transformer cannot reach" fail "$work/sidecar" "$ALL_CM" "$ALL_BR" "not a recorded digest: clavis-tools/syft@$D2"
 check "a directory that reaches outside"       fail "$work/outside" "$ALL_CM" "$ALL_BR" "refers outside itself"
+check "a remote resource by URL"               fail "$work/url" "$ALL_CM" "$ALL_BR" "refers to a remote resource"
+check "a remote base with no scheme"           fail "$work/remote" "$ALL_CM" "$ALL_BR" "transport 'https' not allowed"
 check "the real infrastructure/"               pass "$here/../infrastructure" "$ALL_CM" "$ALL_BR" "image: $R/pypiserver@$D1"
 
 [[ $failures -eq 0 ]] || { echo "$failures case(s) failed" >&2; exit 1; }
