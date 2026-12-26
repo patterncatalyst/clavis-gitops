@@ -184,5 +184,6 @@ exemption trusts the default instance's application controller, so anyone who
 can create Applications in `openshift-gitops` under the default AppProject
 could deploy definitions as that identity.
 
-Deploy-time admission still has to check the provenance rather than only the
-signature; that is decided with the StackRox policies.
+Deploy-time admission checks the signature only: RHACS has no field for the
+provenance, so `verify-signing.sh` checks it (see "What admission proves" in
+[`../stackrox/README.md`](../stackrox/README.md)).

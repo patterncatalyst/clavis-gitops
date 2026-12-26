@@ -1,10 +1,12 @@
 # clavis-gitops
 
-The shared delivery repo: CRC bootstrap, Shipwright builds with Tekton Chains signing, StackRox scanning, Argo CD and Argo Rollouts delivery, observability, and the project documentation.
+The shared delivery repository: pinned operators, the cluster bootstrap, Tekton Chains signing settings, Red Hat Advanced Cluster Security (StackRox) policies, admission and network policies, and the tool images the pipelines run. Argo CD and Argo Rollouts delivery is being built.
+
+Part of [clavis](https://github.com/patterncatalyst/clavis); the hands-on site is at https://patterncatalyst.github.io/clavis/.
 
 clavis is a reference build for a FIPS OpenShift vulnerability-remediation supply chain. A CVE found in a running image is remediated in a connected (low-side) Java build, carried across an air gap to a Python build on the high side, and delivered to OpenShift through a signed, scanned, GitOps-driven pipeline. The loop closes when the fixed image is running and the scanner confirms it.
 
-This repo is the delivery side of clavis. Both build repos, [clavis-java](https://github.com/patterncatalyst/clavis-java) and [clavis-python](https://github.com/patterncatalyst/clavis-python), are deployed from here.
+This repository is the delivery side of clavis. Both build repositories, [clavis-java](https://github.com/patterncatalyst/clavis-java) and [clavis-python](https://github.com/patterncatalyst/clavis-python), run on the cluster this repository configures, and their images are deployed from here.
 
 ## Layout
 
@@ -13,16 +15,25 @@ This repo is the delivery side of clavis. Both build repos, [clavis-java](https:
 | [`operators/`](operators/) | Pinned operator Subscriptions (Manual approval) |
 | [`bootstrap/`](bootstrap/) | `install-operators.sh`, which approves only the pinned InstallPlans, and its offline test |
 | [`tools/`](tools/) | UBI tool images built on the cluster, and `with-tool-images.sh`, which applies manifests with their recorded digests |
-| [`infrastructure/`](infrastructure/) | Namespaces, the high-side build identity, the in-cluster PyPI mirror, the high-side NetworkPolicies and admission policies, the Tekton Chains settings, `verify-airgap.sh` and `verify-signing.sh` |
+| [`infrastructure/`](infrastructure/) | Namespaces, the high-side build identity, the in-cluster PyPI mirror, the high-side NetworkPolicies and admission policies, the Tekton Chains settings and signing key, `verify-airgap.sh`, `verify-pipeline-identity.sh` and `verify-signing.sh` |
+| [`stackrox/`](stackrox/) | RHACS Central (offline) and the secured cluster, the fixable-CVE build gate and trusted-signer policies, the break-glass admission policy, `bootstrap.sh` and `verify-stackrox.sh` |
+| [`docs/`](docs/) | `SURVEY.md`: tool, operator and base-image pins |
 
-Bring-up on OpenShift Local:
+Bring-up on OpenShift Local, in outline (the full order, including the release-admins group, the build strategy, the signing key and registry credentials, is in [`infrastructure/README.md`](infrastructure/README.md) and [`stackrox/README.md`](stackrox/README.md)):
 
 ```bash
+oc apply --server-side -f stackrox/admission-rhacs.yaml
 bootstrap/install-operators.sh
 oc apply -k tools/ && tools/build-tools.sh "$(git rev-parse HEAD)"
 tools/with-tool-images.sh infrastructure/ | oc apply --server-side --force-conflicts -f -
-infrastructure/verify-airgap.sh
+infrastructure/signing-key.sh && infrastructure/registry-auth.sh
+oc apply --server-side -k stackrox/ && stackrox/bootstrap.sh <scanner-bundle.zip>
+infrastructure/verify-airgap.sh && stackrox/verify-stackrox.sh
 ```
+
+## Status
+
+The operators, tool images, infrastructure and RHACS layers ran on OpenShift Local 4.22.14, and their verify scripts pass (the clavis site's module 3 quotes the output). Signing and signed-only admission ran with the Java lane. Argo CD and Argo Rollouts delivery is still being built; there is no `argocd/` directory yet.
 
 ## Pinned versions
 
