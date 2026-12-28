@@ -11,8 +11,8 @@ Scanner / build engine:
 - Build: upstream Shipwright Builds operator + shp CLI v0.20.0. OpenShift Builds operator = documented production swap.
 
 Image pins (by digest):
-- Build base: registry.access.redhat.com/ubi10/ubi:10.3 @sha256:7494c76b006644073236523ae5c1f5fb45755746848438ea614460fab0094767
-- Python runtime: registry.access.redhat.com/ubi10/python-314-minimal:10.3 @sha256:a855d75519bd86810b7ae14b12002388e300c14902a9355cac77dacfbd9635b7
+- Build base: registry.access.redhat.com/ubi10/ubi:10.3 @sha256:ed981255cbea5a1bab30f599846805f28e16c15eb56a8c3d780978cf2fa0c552
+- Python runtime: registry.access.redhat.com/ubi10/python-314-minimal:10.3 @sha256:8503e24454194aafb23003a8f6898b8a93cca93f9bcb4fb5324d47918057f3f3
 - OpenJDK builder: registry.access.redhat.com/ubi10/openjdk-25:1.24 @sha256:9b2952a5c28173a7017aeeb78ee69f97846f8d0967d1fe704362b254913d91b6
 - OpenJDK runtime: registry.access.redhat.com/ubi10/openjdk-25-runtime:1.24 @sha256:21c2251e4f3a405eaed17b50a4d844b4d8603bd56c6ccd4023bea844a0048827
 

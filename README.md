@@ -15,7 +15,7 @@ This repository is the delivery side of clavis. Both build repositories, [clavis
 | [`operators/`](operators/) | Pinned operator Subscriptions (Manual approval) |
 | [`bootstrap/`](bootstrap/) | `install-operators.sh`, which approves only the pinned InstallPlans, and its offline test |
 | [`tools/`](tools/) | UBI tool images built on the cluster, and `with-tool-images.sh`, which applies manifests with their recorded digests |
-| [`infrastructure/`](infrastructure/) | Namespaces, the high-side build identity, the in-cluster PyPI mirror, the high-side NetworkPolicies and admission policies, the Tekton Chains settings and signing key, `verify-airgap.sh`, `verify-pipeline-identity.sh` and `verify-signing.sh` |
+| [`infrastructure/`](infrastructure/) | Namespaces, the high-side build identity, the `clavis-transfer` input store and the high-side build's mirror config, the in-cluster PyPI mirror, the high-side NetworkPolicies and admission policies, the Tekton Chains settings and signing key, `verify-airgap.sh`, `verify-pipeline-identity.sh` and `verify-signing.sh` |
 | [`stackrox/`](stackrox/) | RHACS Central (offline) and the secured cluster, the fixable-CVE build gate and trusted-signer policies, the break-glass admission policy, `bootstrap.sh` and `verify-stackrox.sh` |
 | [`docs/`](docs/) | `SURVEY.md`: tool, operator and base-image pins |
 
@@ -33,7 +33,7 @@ infrastructure/verify-airgap.sh && stackrox/verify-stackrox.sh
 
 ## Status
 
-The operators, tool images, infrastructure and RHACS layers ran on OpenShift Local 4.22.14, and their verify scripts pass (the clavis site's module 3 quotes the output). Signing and signed-only admission ran with the Java lane. Argo CD and Argo Rollouts delivery is still being built; there is no `argocd/` directory yet.
+The operators, tool images, infrastructure and RHACS layers ran on OpenShift Local 4.22.14, and their verify scripts pass (the clavis site's module 3 quotes the output). Signing and signed-only admission ran with the Java lane. The air-gapped Python lane ran its first hermetic build from a verified transfer bundle in `clavis-transfer`, passed the scan gate after a base-image fix, and was signed (the site's module 12). Argo CD and Argo Rollouts delivery is still being built; there is no `argocd/` directory yet.
 
 ## Pinned versions
 

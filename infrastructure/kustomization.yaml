@@ -11,6 +11,8 @@ resources:
   - rbac-highside.yaml
   - rbac-apps.yaml
   - rbac-registry.yaml
+  - rbac-transfer.yaml
+  - buildah-airgap.yaml
   - pypi-mirror.yaml
   - networkpolicy-highside.yaml
   - networkpolicy-highside-ingress.yaml

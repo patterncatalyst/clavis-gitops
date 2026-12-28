@@ -245,18 +245,20 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
   `ServerSideApply=true` on any Application that syncs `infrastructure/`;
   Rollouts canary promote + rollback; in-cluster OTel collector +
   grafana/otel-lgtm + edge-TLS Routes.
-- [ ] **Air-gap Python lane**: first on-cluster BuildRun. Mirror the approved
-  bases into the internal registry and mount a registries.conf (ConfigMap) in
-  the strategy step that maps `registry.access.redhat.com` to it
-  (mirror-by-digest-only), so the gate's in-pod pull works under the egress
-  policy. Then a hermetic build. Transfer tooling (signed
-  bundle, verify on ingest, load mirror) replaces the manual `oc rsync`; a
-  prefetch step pulls wheels, crates and RPMs from verified bundles into the
-  workspace and `buildah` runs with `--network=none`, which closes DNS
-  tunnelling for build steps. `--no-index --require-hashes` stays.
-  The deny-egress policy blocks pulls made inside the build pod, so this needs:
-  the ubi10 base images mirrored into the internal registry plus an
-  ImageDigestMirrorSet, and the source in an in-cluster Git or a source bundle.
+- [x] **Air-gap Python lane** (2026-12-28, owner chose hermetic): first
+  on-cluster run green and signed (PipelineRun clavis-python-zczlb, verify-signing
+  gated). clavis-python transfer/ builds a signed bundle on the low side (source,
+  hashed wheels/sdists, RPM closure resolved in the pinned base, cargo-vendored
+  crates, base images by digest, SHA256SUMS + ECDSA P-256 sig), ingest verifies
+  (signature, path safety, completeness, checksums; tests/test_transfer.sh),
+  publish pushes the base images and an OCI source bundle to clavis-transfer
+  (builder pull-only, verify-airgap 13-14) and loads the mirror. The strategy
+  pulls the bases through a digest-only registries.conf (buildah-airgap.yaml),
+  builds inside `unshare --user --net --mount` (chroot isolation refuses
+  --network=none), pushes itself (managed push needs DAC_OVERRIDE). The first
+  gate run failed on sqlite-libs CVE-2026-154739/154740 in python-314-minimal;
+  bumped base, re-bundled, passed. Python SBOM now pushed with ORAS like Java.
+  After merge: rebuild tools (pypiserver base bump) with build-tools.sh.
 - [ ] Fix the cluster-dependent items in the umbrella repo's
   crc5-bringup-checklist as each is exercised.
 - [ ] Fill chapters 12-16 and the workshop modules with captured output.
