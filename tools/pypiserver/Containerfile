@@ -1,7 +1,7 @@
 # pypiserver on UBI: hash-pinned wheels in a venv on the same Python 3.14 base
 # the Python lane runs on. All five wheels are pure Python; nothing is
 # compiled and no crypto library is bundled.
-FROM registry.access.redhat.com/ubi10/python-314-minimal@sha256:a855d75519bd86810b7ae14b12002388e300c14902a9355cac77dacfbd9635b7
+FROM registry.access.redhat.com/ubi10/python-314-minimal@sha256:8503e24454194aafb23003a8f6898b8a93cca93f9bcb4fb5324d47918057f3f3
 
 USER 0
 RUN microdnf -y upgrade --refresh --setopt=install_weak_deps=0 && microdnf clean all
