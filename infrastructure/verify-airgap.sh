@@ -15,10 +15,13 @@
 #  10. may NOT delete NetworkPolicies                    -> no
 #  11. may NOT patch NetworkPolicies                     -> no
 #  12. may NOT exec into pods (would bypass the gate)    -> no
+#  13. may pull the verified inputs in clavis-transfer   -> yes
+#  14. may NOT push to clavis-transfer (would replace
+#      the source bundle or a base image)                -> no
 # Admission (server-side dry runs against admission-highside.yaml):
-#  13. a BuildRun that only names the Build              -> admitted
-#  14. a BuildRun overriding approved-base-images        -> denied
-#  15. a Build using a strategy other than buildah-airgap -> denied
+#  15. a BuildRun that only names the Build              -> admitted
+#  16. a BuildRun overriding approved-base-images        -> denied
+#  17. a Build using a strategy other than buildah-airgap -> denied
 # Pre-flight: the egress policy's apiserver ipBlock equals the live apiserver
 # endpoints, so a cluster other than CRC fails loudly instead of half-working.
 #
@@ -46,7 +49,7 @@ BUILDER="system:serviceaccount:clavis-highside:clavis-builder"
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 2; }
 command -v jq >/dev/null || die "jq is required"
 oc whoami >/dev/null || die "oc is not logged in"
-for ns in clavis clavis-highside; do
+for ns in clavis clavis-highside clavis-transfer; do
   oc get namespace "$ns" >/dev/null || die "namespace $ns is missing; apply infrastructure/ first"
 done
 
@@ -75,9 +78,14 @@ probe() {
     curl -sS -o /dev/null -w '%{http_code}' --max-time 8 "$@" || true
 }
 
-# can_i <verb> <resource>: prints yes/no for the high-side build SA.
+# can_i <verb> <resource> [namespace]: prints yes/no for the high-side build SA.
 can_i() {
-  oc auth can-i "$1" "$2" --as="$BUILDER" -n clavis-highside 2>/dev/null || true
+  oc auth can-i "$1" "$2" --as="$BUILDER" -n "${3:-clavis-highside}" 2>/dev/null || true
+}
+# can_i_layers <verb> <namespace>: image pull (get) or push (update) rights.
+can_i_layers() {
+  oc auth can-i "$1" imagestreams.image.openshift.io --subresource=layers \
+    --as="$BUILDER" -n "$2" 2>/dev/null || true
 }
 
 # admit <as-user|-> <manifest>: prints admitted, denied (by a clavis policy) or
@@ -133,6 +141,8 @@ check "builder SA may create BuildRuns"           "$(can_i create buildruns.ship
 check "builder SA may not delete NetworkPolicies" "$(can_i delete networkpolicies.networking.k8s.io)" 'no'
 check "builder SA may not patch NetworkPolicies"  "$(can_i patch networkpolicies.networking.k8s.io)"  'no'
 check "builder SA may not exec into pods"         "$(can_i create pods/exec)"                    'no'
+check "builder SA may pull from clavis-transfer"  "$(can_i_layers get clavis-transfer)"         'yes'
+check "builder SA may not push to clavis-transfer" "$(can_i_layers update clavis-transfer)"      'no'
 check "plain BuildRun is admitted"                "$(admit "$BUILDER" "$BUILDRUN")"              'admitted'
 check "BuildRun overriding the base list denied"  "$(admit "$BUILDER" "$OVERRIDE")"              'denied'
 check "Build with an ungated strategy denied"     "$(admit - "$UNGATED")"                        'denied'

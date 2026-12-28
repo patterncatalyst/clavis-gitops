@@ -1,0 +1,43 @@
+# Configuration the clavis-python buildah-airgap strategy mounts in the build
+# step (its volumes are not overridable). The base-image pull runs inside the
+# build pod, so node mirror settings and ImageDigestMirrorSets do not reach it.
+#
+# buildah-airgap-registries  maps each approved registry.access.redhat.com
+#   image to its mirror in clavis-transfer. pull-from-mirror digest-only: a
+#   digest reference resolves to the mirror and must still match, and a tag
+#   reference never does. The deny-egress policy blocks the public registry,
+#   so an image without an entry here fails to pull. One entry per image,
+#   because the internal registry has two path levels (namespace/name).
+# buildah-airgap-ca  the service CA bundle, injected by the service CA
+#   operator, so buildah verifies the internal registry's certificate.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: buildah-airgap-registries
+  namespace: clavis-highside
+data:
+  registries.conf: |
+    unqualified-search-registries = []
+    short-name-mode = "enforcing"
+
+    [[registry]]
+    prefix = "registry.access.redhat.com/ubi10/ubi"
+    location = "registry.access.redhat.com/ubi10/ubi"
+    [[registry.mirror]]
+    location = "image-registry.openshift-image-registry.svc:5000/clavis-transfer/ubi10-ubi"
+    pull-from-mirror = "digest-only"
+
+    [[registry]]
+    prefix = "registry.access.redhat.com/ubi10/python-314-minimal"
+    location = "registry.access.redhat.com/ubi10/python-314-minimal"
+    [[registry.mirror]]
+    location = "image-registry.openshift-image-registry.svc:5000/clavis-transfer/ubi10-python-314-minimal"
+    pull-from-mirror = "digest-only"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: buildah-airgap-ca
+  namespace: clavis-highside
+  annotations:
+    service.beta.openshift.io/inject-cabundle: "true"
