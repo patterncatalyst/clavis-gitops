@@ -17,7 +17,7 @@ spec:
     repoURL: https://github.com/patterncatalyst/clavis-python
     # Pinned to a commit of the lane repository, bumped in the same commit as
     # the digest, so reverting that one commit rolls back base and image together.
-    targetRevision: feat/r01-rollout
+    targetRevision: 4dfa92fb6ad2b841d7f7871268d17de2e8c1dbf8
     path: deploy/base
     kustomize:
       images:

@@ -385,10 +385,11 @@ D1 review follow-ups (2026-12-29):
 
 - Applications pin `targetRevision` to a lane commit, bumped with the digest,
   so one gitops commit (and its revert) moves base and image together. During
-  the live check they track the lane branch `feat/r01-rollout`; after the lane
-  PRs merge, replace it with each merge commit SHA, then merge clavis-gitops.
-  Merge order: clavis-java, clavis-python, then clavis-gitops.
-- Deployments render `replicas: 0`; the Rollout owns the count. Confirm on CRC
-  that first sync starts no Deployment pod.
+  the live check they tracked the lane branch `feat/r01-rollout`; they now pin
+  the lane merge commits (clavis-java #7, clavis-python #7). Merge order was
+  clavis-java, clavis-python, then clavis-gitops.
+- Live check 2026-12-29 on CRC 4.22.14: both Applications Synced + Healthy,
+  Rollouts 2/2 on the signed digests, Deployments 0/0, no extra pod on sync.
+- Deployments render `replicas: 0`; the Rollout owns the count.
 - Known: clavis-python's OTLP exporter can hang at shutdown with no collector;
   until D3 lands the collector, expect slow pod termination in clavis-apps.
