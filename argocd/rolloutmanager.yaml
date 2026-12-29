@@ -1,0 +1,10 @@
+# The Argo Rollouts controller, installed by the OpenShift GitOps operator.
+# One cluster-scoped RolloutManager per cluster, in openshift-gitops: the
+# operator refuses a cluster-scoped instance elsewhere unless its Subscription
+# lists the namespace in CLUSTER_SCOPED_ARGO_ROLLOUTS_NAMESPACES.
+apiVersion: argoproj.io/v1alpha1
+kind: RolloutManager
+metadata:
+  name: clavis
+  namespace: openshift-gitops
+spec: {}

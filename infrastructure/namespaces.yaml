@@ -41,3 +41,6 @@ metadata:
   name: clavis-apps
   labels:
     clavis.patterncatalyst.io/side: delivery
+    # The GitOps operator grants the openshift-gitops instance's controller
+    # Roles in this namespace.
+    argocd.argoproj.io/managed-by: openshift-gitops

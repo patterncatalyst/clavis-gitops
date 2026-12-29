@@ -348,3 +348,48 @@ between phases. Watch `oc get pods -A | grep -vE 'Running|Completed'`.
 `release/r01` branch -> PR -> squash-merge -> `r01.x` tag -> notes-only release,
 per repo: clavis-gitops (delivery layer), clavis-java + clavis-python (gap
 fixes), clavis (workshop + chapters).
+
+
+## Slice D plan (2026-12-28)
+
+Decisions (recorded here; revisit with the owner if wrong):
+
+- **Argo delivers the applications only.** `infrastructure/`, `tools/` and the
+  lanes' `tekton/` stay applied by `with-tool-images.sh` from a release admin's
+  session. This resolves the CMP-vs-rendered-branch question: neither. The
+  tool-image digests are per cluster and admission already pins them; putting
+  them in Argo would need a plugin that runs cluster reads inside repo-server.
+- **Promotion is one commit in clavis-gitops.** `argocd/applications/<lane>.yaml`
+  holds the signed digest in `spec.source.kustomize.images`; the base
+  manifests stay in each lane repo's `deploy/`. A revert of that commit is
+  the rollback.
+- **Rollouts canary without a mesh:** each lane's Deployment becomes a Rollout
+  with 2 replicas (workloadRef to the Deployment, scaleDown progressively),
+  steps setWeight 50 -> pause -> 100. One cluster-scoped RolloutManager in
+  openshift-gitops (the operator only allows cluster scope there by default).
+- **AppProject `clavis`:** source repos = the two lane repos; destination =
+  clavis-apps only; namespaced kinds Deployment, Rollout, Service, Route; no
+  cluster kinds.
+- **Admission stays RHACS:** an unsigned digest promoted by mistake must stop
+  at the canary's ReplicaSet; `abort` + git revert recovers.
+- **Observability:** Red Hat build of OpenTelemetry (pinned CSV, Manual), one
+  collector in `clavis-observability`, grafana/otel-lgtm pinned by digest,
+  edge-TLS Route to Grafana; lanes export OTLP to the collector.
+
+Steps: D1 AppProject + Applications + RolloutManager + Rollout bases;
+D2 promote both lanes' signed digests, canary promote, unsigned-digest
+denial + rollback (module 13); D3 OTel operator, collector, otel-lgtm;
+D4 module 14 CVE -> fix -> rebuild -> promote -> re-scan clean, MTTR.
+
+D1 review follow-ups (2026-12-29):
+
+- Applications pin `targetRevision` to a lane commit, bumped with the digest,
+  so one gitops commit (and its revert) moves base and image together. During
+  the live check they tracked the lane branch `feat/r01-rollout`; they now pin
+  the lane merge commits (clavis-java #7, clavis-python #7). Merge order was
+  clavis-java, clavis-python, then clavis-gitops.
+- Live check 2026-12-29 on CRC 4.22.14: both Applications Synced + Healthy,
+  Rollouts 2/2 on the signed digests, Deployments 0/0, no extra pod on sync.
+- Deployments render `replicas: 0`; the Rollout owns the count.
+- Known: clavis-python's OTLP exporter can hang at shutdown with no collector;
+  until D3 lands the collector, expect slow pod termination in clavis-apps.

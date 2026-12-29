@@ -1,6 +1,6 @@
 # clavis-gitops
 
-The shared delivery repository: pinned operators, the cluster bootstrap, Tekton Chains signing settings, Red Hat Advanced Cluster Security (StackRox) policies, admission and network policies, and the tool images the pipelines run. Argo CD and Argo Rollouts delivery is being built.
+The shared delivery repository: pinned operators, the cluster bootstrap, Tekton Chains signing settings, Red Hat Advanced Cluster Security (StackRox) policies, admission and network policies, and the tool images the pipelines run. Argo CD and Argo Rollouts deliver the signed lane images into `clavis-apps`.
 
 Part of [clavis](https://github.com/patterncatalyst/clavis); the hands-on site is at https://patterncatalyst.github.io/clavis/.
 
@@ -33,7 +33,7 @@ infrastructure/verify-airgap.sh && stackrox/verify-stackrox.sh
 
 ## Status
 
-The operators, tool images, infrastructure and RHACS layers ran on OpenShift Local 4.22.14, and their verify scripts pass (the clavis site's module 3 quotes the output). Signing and signed-only admission ran with the Java lane. The air-gapped Python lane ran its first hermetic build from a verified transfer bundle in `clavis-transfer`, passed the scan gate after a base-image fix, and was signed (the site's module 12). Argo CD and Argo Rollouts delivery is still being built; there is no `argocd/` directory yet.
+The operators, tool images, infrastructure and RHACS layers ran on OpenShift Local 4.22.14, and their verify scripts pass (the clavis site's module 3 quotes the output). Signing and signed-only admission ran with the Java lane. The air-gapped Python lane ran its first hermetic build from a verified transfer bundle in `clavis-transfer`, passed the scan gate after a base-image fix, and was signed (the site's module 12). Argo CD and Argo Rollouts delivery (`argocd/`: an AppProject, one Application per lane and a RolloutManager) is applied and synced on the cluster; canary promotion and rollback are next.
 
 ## Pinned versions
 

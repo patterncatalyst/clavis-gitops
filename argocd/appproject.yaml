@@ -1,0 +1,29 @@
+# The only AppProject the clavis Applications may use. It limits Argo CD to
+# the two lane repositories as sources and to clavis-apps as the destination,
+# and to the namespaced kinds the lanes' deploy/ bases contain. No cluster
+# kinds: infrastructure/ stays applied by a release admin through
+# tools/with-tool-images.sh (see README), so Argo CD cannot change policy,
+# RBAC or admission.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: clavis
+  namespace: openshift-gitops
+spec:
+  description: clavis lanes delivered by signed digest into clavis-apps
+  sourceRepos:
+    - https://github.com/patterncatalyst/clavis-java
+    - https://github.com/patterncatalyst/clavis-python
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: clavis-apps
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment
+    - group: argoproj.io
+      kind: Rollout
+    - group: ""
+      kind: Service
+    - group: route.openshift.io
+      kind: Route
