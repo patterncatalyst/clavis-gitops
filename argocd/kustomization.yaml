@@ -1,0 +1,10 @@
+# Delivery: apply with `oc apply -k argocd/` as a release admin after
+# infrastructure/. Argo CD then keeps clavis-apps in step with the digests in
+# applications/.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - appproject.yaml
+  - rolloutmanager.yaml
+  - applications/clavis-java.yaml
+  - applications/clavis-python.yaml

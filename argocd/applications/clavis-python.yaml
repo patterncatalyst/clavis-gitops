@@ -1,0 +1,40 @@
+# Delivers clavis-python into clavis-apps. The base manifests live in the lane
+# repository (deploy/base); this file pins the lane commit and the
+# signed digest below. Promoting a new build is a commit that edits it, and
+# reverting that commit is the rollback. Only digests that Tekton Chains
+# signed pass admission in clavis-apps.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: clavis-python
+  namespace: openshift-gitops
+  # Deleting the Application also deletes what it synced into clavis-apps.
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: clavis
+  source:
+    repoURL: https://github.com/patterncatalyst/clavis-python
+    # Pinned to a commit of the lane repository, bumped in the same commit as
+    # the digest, so reverting that one commit rolls back base and image together.
+    targetRevision: feat/r01-rollout
+    path: deploy/base
+    kustomize:
+      images:
+        - clavis-python=image-registry.openshift-image-registry.svc:5000/clavis-highside/clavis-python@sha256:84ea24ae4c56ae16f03d143432e5364e623aee0e6ebf74fe340c630aaa1a737d
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: clavis-apps
+  # The Rollout scales the Deployment it takes its template from; leave that
+  # field to the Rollout controller.
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jsonPointers:
+        - /spec/replicas
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - RespectIgnoreDifferences=true
