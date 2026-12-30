@@ -1,14 +1,22 @@
 # RHACS admission does not evaluate requests from ServiceAccounts in
 # kube-system or any openshift-* namespace. For kube-system that is safe in
 # clavis-apps: those controllers (replicaset, job, statefulset, daemonset,
-# deployment, cronjob) expand a parent RHACS already checked. An openshift-*
+# deployment, cronjob) expand a parent RHACS already checked, and every kind
+# they expand is in the RHACS webhook rules. It rests on nobody else holding a
+# kube-system ServiceAccount token. An openshift-*
 # controller can instead turn an object RHACS never sees into pods (a Tekton
 # TaskRun, an Argo CD Application or Rollout synced by the default
 # openshift-gitops instance), and the signed-only policy would not run.
 # This policy refuses workload creates and spec changes in clavis-apps from any
 # openshift-* ServiceAccount. Metadata and status updates still pass (multus,
-# for one, annotates pods). clavis delivers from clavis-delivery
-# (../argocd/), whose controllers RHACS does check.
+# for one, annotates pods), and so do deletes, which cannot start an image.
+# The prefix includes openshift-infra, so DeploymentConfigs (rolled out by its
+# deployer controller) are not supported in clavis-apps. clavis delivers from
+# clavis-delivery (../argocd/), whose controllers RHACS does check.
+#
+# Ephemeral containers (kubectl debug --image) are in neither the RHACS
+# webhook rules nor the default edit role, but a cluster admin could add an
+# unsigned one to a signed pod; only clavis-release-admins may.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -24,7 +32,7 @@ spec:
       - apiGroups: [""]
         apiVersions: ["*"]
         operations: ["CREATE", "UPDATE"]
-        resources: ["pods", "replicationcontrollers"]
+        resources: ["pods", "replicationcontrollers", "pods/ephemeralcontainers"]
       - apiGroups: ["apps"]
         apiVersions: ["*"]
         operations: ["CREATE", "UPDATE"]
@@ -41,8 +49,19 @@ spec:
         apiVersions: ["*"]
         operations: ["CREATE", "UPDATE"]
         resources: ["rollouts"]
+  variables:
+    # subResource is absent, not empty, on a request for the object itself.
+    - name: sub
+      expression: "has(request.subResource) ? request.subResource : ''"
   validations:
     - expression: >-
+        variables.sub != 'ephemeralcontainers' ||
+        (has(request.userInfo.groups) &&
+         request.userInfo.groups.exists(g, g == 'clavis-release-admins' || g == 'system:masters'))
+      message: >-
+        clavis-apps: only clavis-release-admins add ephemeral containers
+    - expression: >-
+        variables.sub == 'ephemeralcontainers' ||
         !request.userInfo.username.startsWith('system:serviceaccount:openshift-') ||
         (request.operation == 'UPDATE' && has(object.spec) && has(oldObject.spec) &&
          object.spec == oldObject.spec)

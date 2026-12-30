@@ -15,8 +15,9 @@ This repository is the delivery side of clavis. Both build repositories, [clavis
 | [`operators/`](operators/) | Pinned operator Subscriptions (Manual approval) |
 | [`bootstrap/`](bootstrap/) | `install-operators.sh`, which approves only the pinned InstallPlans, and its offline test |
 | [`tools/`](tools/) | UBI tool images built on the cluster, and `with-tool-images.sh`, which applies manifests with their recorded digests |
-| [`infrastructure/`](infrastructure/) | Namespaces, the high-side build identity, the `clavis-transfer` input store and the high-side build's mirror config, the in-cluster PyPI mirror, the high-side NetworkPolicies and admission policies, the Tekton Chains settings and signing key, `verify-airgap.sh`, `verify-pipeline-identity.sh` and `verify-signing.sh` |
+| [`infrastructure/`](infrastructure/) | Namespaces, the high-side build identity, the `clavis-transfer` input store and the high-side build's mirror config, the in-cluster PyPI mirror, the high-side NetworkPolicies, the admission policies (build definitions, `clavis-apps` platform controllers, `clavis-delivery` controllers), the Tekton Chains settings and signing key, `verify-airgap.sh`, `verify-pipeline-identity.sh` and `verify-signing.sh` |
 | [`stackrox/`](stackrox/) | RHACS Central (offline) and the secured cluster, the fixable-CVE build gate and trusted-signer policies, the break-glass admission policy, `bootstrap.sh` and `verify-stackrox.sh` |
+| [`argocd/`](argocd/) | Delivery: the clavis Argo CD instance and the cluster-scoped Argo Rollouts controller in `clavis-delivery` (not openshift-*, so RHACS checks what they create), the `clavis` AppProject, and one Application per lane pinning the lane commit and the signed digest. Promotion is a commit to `applications/`; `git revert` is the rollback |
 | [`docs/`](docs/) | `SURVEY.md`: tool, operator and base-image pins |
 
 Bring-up on OpenShift Local, in outline (the full order, including the release-admins group, the build strategy, the signing key and registry credentials, is in [`infrastructure/README.md`](infrastructure/README.md) and [`stackrox/README.md`](stackrox/README.md)):
@@ -29,6 +30,7 @@ tools/with-tool-images.sh infrastructure/ | oc apply --server-side --force-confl
 infrastructure/signing-key.sh && infrastructure/registry-auth.sh
 oc apply --server-side -k stackrox/ && stackrox/bootstrap.sh <scanner-bundle.zip>
 infrastructure/verify-airgap.sh && stackrox/verify-stackrox.sh
+oc apply -k argocd/
 ```
 
 ## Status

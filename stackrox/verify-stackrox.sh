@@ -27,9 +27,21 @@
 #       outside clavis-release-admins, as a Deployment and as a
 #       ReplicationController                                   -> denied
 #   16. SIGNED_IMAGE, signed by the Chains key (optional)       -> admitted
+# Delivery controllers (RHACS skips openshift-* and kube-system ServiceAccounts):
+#   17-18. the unsigned image created as the clavis-delivery Argo CD
+#          and Rollouts controllers                             -> rhacs
+#   19. the same as the openshift-gitops Argo CD controller
+#       (infrastructure/admission-apps-controllers.yaml)        -> vap
+#   20. no RoleBinding in clavis-delivery grants edit, admin or
+#       view (Secret reads there yield controller tokens)       -> none
+#   21. a pod in clavis-delivery as the argo-rollouts ServiceAccount,
+#       from a cluster admin outside clavis-release-admins
+#       (infrastructure/admission-delivery.yaml)                -> denied
+#   22. an ephemeral container added to a clavis-apps pod by the same
+#       cluster admin (admission-apps-controllers.yaml)          -> denied
 #
 # Usage: stackrox/verify-stackrox.sh
-#   SIGNED_IMAGE=<registry/repo@sha256:...> enables checks 13 and 16.
+#   SIGNED_IMAGE=<registry/repo@sha256:...> enables checks 13 and 16; check 22 needs a running pod in clavis-apps.
 # Needs oc logged in as a cluster admin, roxctl matching Central, jq and curl.
 # Writes only the temporary ImageStream for check 12, deleted on exit. The API
 # token reaches roxctl alone, through that command's environment, and the admin
@@ -236,6 +248,32 @@ check "$APPS_NS: unsigned via clavis-delivery Rollouts" \
   "$(controller_admission system:serviceaccount:clavis-delivery:argo-rollouts)" rhacs
 check "$APPS_NS: unsigned via openshift-gitops Argo CD" \
   "$(controller_admission system:serviceaccount:openshift-gitops:openshift-gitops-argocd-application-controller)" vap
+
+# clavis-delivery: the cluster-scoped argo-rollouts ServiceAccount can read every
+# Secret, the Chains key included, so its tokens must stay out of reach.
+DELIVERY_NS=clavis-delivery
+broad_bindings=$(oc get rolebindings -n "$DELIVERY_NS" -o json | jq -r \
+  '[.items[] | select(.roleRef.kind == "ClusterRole" and (.roleRef.name | IN("edit", "admin", "view"))) | .metadata.name] | join(",")')
+check "$DELIVERY_NS: edit/admin/view RoleBindings" "${broad_bindings:-none}" none
+admin_probe() {  # reads a manifest on stdin: denied (by an admission policy) or what happened
+  local out
+  out=$(oc "$@" --dry-run=server -o name --as=clavis-delivery-probe \
+    --as-group=system:cluster-admins --as-group=system:authenticated 2>&1 || true)
+  if [[ $out == *"clavis-delivery: only the GitOps operator"* || \
+        $out == *"clavis-apps: only clavis-release-admins add ephemeral containers"* ]]; then echo denied
+  else echo "${out:-admitted}" | head -1; fi
+}
+check "$DELIVERY_NS: pod as argo-rollouts from outside release admins" \
+  "$(printf 'apiVersion: v1\nkind: Pod\nmetadata: {name: probe, namespace: %s}\nspec: {serviceAccountName: argo-rollouts, containers: [{name: c, image: "%s", command: [sleep, "3600"]}]}\n' \
+     "$DELIVERY_NS" "$UNSIGNED_IMAGE" | admin_probe create -f -)" denied
+apps_pod=$(oc get pods -n "$APPS_NS" --field-selector=status.phase=Running -o name | head -1)
+if [[ -n $apps_pod ]]; then
+  check "$APPS_NS: ephemeral container from outside release admins" \
+    "$(admin_probe patch -n "$APPS_NS" "$apps_pod" --subresource=ephemeralcontainers --type=strategic \
+       -p "{\"spec\":{\"ephemeralContainers\":[{\"name\":\"probe\",\"image\":\"$UNSIGNED_IMAGE\"}]}}")" denied
+else
+  check "$APPS_NS: ephemeral container from outside release admins" "no running pod" denied
+fi
 
 unset rox_token admin_pw
 exit "$fail"

@@ -1,8 +1,9 @@
 # Red Hat OpenShift GitOps (Argo CD + Argo Rollouts).
 # AllNamespaces install mode, so the global OperatorGroup in openshift-operators
 # applies and no per-namespace OperatorGroup is needed. The operator then
-# deploys a default Argo CD instance into the openshift-gitops namespace.
-# clavis does not deliver through that instance: RHACS admission skips requests
+# would deploy a default Argo CD instance into openshift-gitops;
+# DISABLE_DEFAULT_ARGOCD_INSTANCE turns it off. clavis does not deliver through
+# that instance: RHACS admission skips requests
 # from ServiceAccounts in openshift-* namespaces, so its controllers would bypass
 # the signed-only policy in clavis-apps. The env below lets the clavis
 # RolloutManager be cluster-scoped in clavis-delivery (../argocd/).
@@ -22,3 +23,7 @@ spec:
     env:
       - name: CLUSTER_SCOPED_ARGO_ROLLOUTS_NAMESPACES
         value: clavis-delivery
+      # A cluster-admin Argo CD in an openshift-* namespace, which RHACS
+      # admission does not check, could remove the clavis-apps policies.
+      - name: DISABLE_DEFAULT_ARGOCD_INSTANCE
+        value: "true"

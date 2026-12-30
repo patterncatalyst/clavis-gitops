@@ -51,6 +51,15 @@
 #   (admission-pipelines.yaml), so it cannot fetch one from anywhere else either.
 #
 # verify-pipeline-identity.sh checks the live resolver settings.
+#
+# Namespace sync. By default the operator gives a `pipeline` ServiceAccount the
+# built-in `edit` role in every namespace outside openshift-*/kube-*. In
+# clavis-delivery that edit right would let anyone who can start a run create a
+# pod as the cluster-scoped argo-rollouts ServiceAccount, which can read every
+# Secret, including the Chains key. Neither delivery namespace runs pipelines,
+# so the selector keeps the operator out of both. (The operator does not delete
+# what it already created: remove the pipeline SA and its RoleBindings there by
+# hand after the first apply; admission-delivery.yaml blocks the paths anyway.)
 apiVersion: operator.tekton.dev/v1alpha1
 kind: TektonConfig
 metadata:
@@ -80,3 +89,11 @@ spec:
         resolvers-feature-flags:
           data:
             enable-http-resolver: "false"
+  platforms:
+    openshift:
+      namespaceSync:
+        namespaceSelector:
+          matchExpressions:
+            - key: clavis.patterncatalyst.io/side
+              operator: NotIn
+              values: ["delivery", "delivery-controllers"]

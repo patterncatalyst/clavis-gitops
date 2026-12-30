@@ -445,3 +445,27 @@ Fix applied (owner chose: move controllers), 2026-12-29:
   controllers, so a release admin's break-glass on a Rollout stalls (fails
   closed); the Argo exemption in admission-pipelines still names the
   openshift-gitops controller (Argo here delivers only apps). Revisit in E.
+
+Dual review round 1 (2026-12-30), fixes applied and live-verified:
+
+- BLOCK (secops M1, verified live): Tekton's namespace sync gave the `pipeline`
+  SA `edit` in clavis-delivery; a pod there could run as the cluster-scoped
+  argo-rollouts SA, which can read every Secret (the Chains key). Fixed:
+  TektonConfig namespaceSync.namespaceSelector excludes the delivery
+  namespaces (pipeline SA + bindings deleted by hand, not recreated);
+  infrastructure/admission-delivery.yaml limits workloads, exec/attach/
+  port-forward/ephemeral containers, TokenRequests, SA-token Secrets and Argo
+  objects in clavis-delivery. Secret reads (each SA's dockercfg token) can
+  only be closed by RBAC: verify-stackrox checks no edit/admin/view bindings.
+- Default openshift-gitops instance disabled (DISABLE_DEFAULT_ARGOCD_INSTANCE);
+  its exemption in admission-pipelines removed.
+- clavis-apps: ephemeral containers only for clavis-release-admins.
+- ArgoCD disableAdmin; doc fixes (README layout + apply order, kustomization
+  header with teardown order, infrastructure README, verify header).
+- Gotcha: in VAP CEL, `request.subResource` is ABSENT (not "") on a request for
+  the object itself; `has()` guard needed, or every pod create fails closed.
+- Live: verify-stackrox 20/20, verify-pipeline-identity 36/36; non-admin
+  cluster admin denied `oc exec` and `oc create token` in clavis-delivery.
+- Still open (pre-existing): Chains signs images named by ANY TaskRun, and the
+  RHACS signer policy checks signature not provenance, so admission trusts any
+  namespace that can run Tekton. Track for slice E (EC/conftest gate).

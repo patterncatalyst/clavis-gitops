@@ -1,0 +1,125 @@
+# clavis-delivery holds the delivery controllers, and their ServiceAccounts are
+# powerful: the cluster-scoped argo-rollouts ServiceAccount can read every
+# Secret on the cluster, the Chains signing key included. Whoever can run a pod
+# as one of them, or obtain one of their tokens, can forge a signature. RBAC is
+# the first control: no RoleBinding in clavis-delivery grants edit, admin or
+# view to anyone outside clavis-release-admins (Secret reads, including each
+# ServiceAccount's dockercfg token, cannot be stopped by admission;
+# verify-stackrox.sh checks the bindings). This policy is the second: it closes
+# every write path to those identities, whatever role someone holds.
+#
+# - Workloads: only the GitOps operator (which owns every workload here),
+#   kube-system controllers (expanding the operator's Deployments and
+#   StatefulSets) and release admins create or change pod specs. Others may
+#   only update metadata.
+# - exec, attach, port-forward and ephemeral containers: release admins only.
+# - Tokens: a TokenRequest or a service-account-token Secret only from the
+#   kubelet, kube-system, the OpenShift pull-secret controller, the operator or
+#   release admins.
+# - Argo CD and Rollouts objects: created and changed by release admins and the
+#   operator; the instance's own controllers may update them (status and
+#   operation fields).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: clavis-delivery-controllers
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Equivalent
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: clavis-delivery
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "replicationcontrollers", "secrets", "pods/ephemeralcontainers", "serviceaccounts/token"]
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        operations: ["CONNECT"]
+        resources: ["pods/exec", "pods/attach", "pods/portforward"]
+      - apiGroups: ["apps"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+      - apiGroups: ["batch"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["jobs", "cronjobs"]
+      - apiGroups: ["apps.openshift.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deploymentconfigs"]
+      - apiGroups: ["argoproj.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["applications", "applicationsets", "appprojects", "argocds", "rolloutmanagers", "rollouts"]
+  variables:
+    - name: admin
+      expression: >-
+        has(request.userInfo.groups) &&
+        request.userInfo.groups.exists(g, g == 'clavis-release-admins' || g == 'system:masters')
+    - name: operator
+      expression: >-
+        request.userInfo.username ==
+        'system:serviceaccount:openshift-operators:openshift-gitops-operator-controller-manager'
+    - name: kubeSystem
+      expression: request.userInfo.username.startsWith('system:serviceaccount:kube-system:')
+    - name: resource
+      expression: request.resource.resource
+    # subResource is absent, not empty, on a request for the object itself.
+    - name: sub
+      expression: "has(request.subResource) ? request.subResource : ''"
+    - name: specUnchanged
+      expression: >-
+        request.operation == 'UPDATE' && has(object.spec) && has(oldObject.spec) &&
+        object.spec == oldObject.spec
+  validations:
+    - expression: >-
+        !(variables.sub == '' && variables.resource in
+          ['pods', 'replicationcontrollers', 'deployments', 'replicasets', 'statefulsets',
+           'daemonsets', 'jobs', 'cronjobs', 'deploymentconfigs']) ||
+        variables.admin || variables.operator || variables.kubeSystem || variables.specUnchanged
+      message: >-
+        clavis-delivery: only the GitOps operator, kube-system controllers and
+        clavis-release-admins create or change workloads here
+    - expression: >-
+        !(variables.sub in ['exec', 'attach', 'portforward', 'ephemeralcontainers']) ||
+        variables.admin
+      message: >-
+        clavis-delivery: only clavis-release-admins exec, attach, port-forward or
+        add ephemeral containers here
+    - expression: >-
+        !(variables.resource == 'serviceaccounts' && variables.sub == 'token') ||
+        variables.admin || variables.operator || variables.kubeSystem ||
+        request.userInfo.username ==
+          'system:serviceaccount:openshift-infra:serviceaccount-pull-secrets-controller' ||
+        (has(request.userInfo.groups) && request.userInfo.groups.exists(g, g == 'system:nodes'))
+      message: >-
+        clavis-delivery: ServiceAccount tokens are issued only to the kubelet,
+        platform controllers and clavis-release-admins
+    - expression: >-
+        !(variables.resource == 'secrets' && variables.sub == '' &&
+          has(object.type) && object.type == 'kubernetes.io/service-account-token') ||
+        variables.admin || variables.operator || variables.kubeSystem
+      message: >-
+        clavis-delivery: service-account-token Secrets are created only by
+        platform controllers and clavis-release-admins
+    - expression: >-
+        !(variables.sub == '' && variables.resource in
+          ['applications', 'applicationsets', 'appprojects', 'argocds', 'rolloutmanagers', 'rollouts']) ||
+        variables.admin || variables.operator ||
+        (request.operation == 'UPDATE' &&
+         request.userInfo.username.startsWith('system:serviceaccount:clavis-delivery:clavis-argocd-'))
+      message: >-
+        clavis-delivery: Argo CD and Rollouts objects are created and changed by
+        clavis-release-admins and the GitOps operator
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: clavis-delivery-controllers
+spec:
+  policyName: clavis-delivery-controllers
+  validationActions: ["Deny"]

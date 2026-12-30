@@ -3,14 +3,15 @@
 # nothing else. Not the default openshift-gitops instance: RHACS admission
 # skips requests from openshift-* ServiceAccounts, so Deployments and Rollouts
 # synced by that instance would not be checked for a Chains signature.
-# No UI Route and no SSO: Applications are applied from git (oc apply -k) and
-# read with oc.
+# No UI Route, no SSO and no local admin account: Applications are applied
+# from git (oc apply -k) and read with oc.
 apiVersion: argoproj.io/v1beta1
 kind: ArgoCD
 metadata:
   name: clavis
   namespace: clavis-delivery
 spec:
+  disableAdmin: true
   server:
     route:
       enabled: false
