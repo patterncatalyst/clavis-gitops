@@ -269,10 +269,15 @@ DELIVERY_NS=clavis-delivery
 # openshift-*, the RHACS Sensor in stackrox), a delivery controller or a member
 # of clavis-release-admins.
 release_admins=$(oc get group clavis-release-admins -o json 2>/dev/null | jq -c '.users // []')
-unexpected=$(for verb in "get secrets" "create pods/exec" "create pods/attach" "create pods/portforward" \
-    "create pods/proxy" "create services/proxy" "create serviceaccounts/token"; do
-  # shellcheck disable=SC2086  # $verb is a verb and a resource
-  oc adm policy who-can $verb -n "$DELIVERY_NS" -o json | jq -r --argjson admins "${release_admins:-[]}" '
+unexpected=$(for access in "get secrets -" "create pods exec" "create pods attach" "create pods portforward" \
+    "create pods proxy" "create services proxy" "create serviceaccounts token"; do
+  read -r verb resource subresource <<<"$access"
+  [[ $subresource == - ]] && subresource=""
+  # oc warns that discovery does not list serviceaccounts/token, then evaluates
+  # it anyway; drop only that warning.
+  oc adm policy who-can "$verb" "$resource" --subresource="$subresource" -n "$DELIVERY_NS" -o json \
+      2> >(grep -v "doesn't have a subresource 'serviceaccounts/token'" >&2) |
+    jq -r --argjson admins "${release_admins:-[]}" '
     ((.users // [])[] | select(
        (. as $u | $admins | index($u)) or
        (startswith("system:serviceaccount:") | not) and startswith("system:") or
