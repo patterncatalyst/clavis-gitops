@@ -1,0 +1,17 @@
+# Red Hat build of OpenTelemetry. AllNamespaces install mode (the only one it
+# supports), so the global OperatorGroup in openshift-operators applies. Its one
+# operand is the collector in clavis-observability (../observability/); the
+# lanes carry their own OpenTelemetry SDKs, so no Instrumentation CR injects
+# agents into clavis-apps.
+apiVersion: operators.coreos.com/v1alpha1
+kind: Subscription
+metadata:
+  name: opentelemetry-product
+  namespace: openshift-operators
+spec:
+  channel: stable
+  name: opentelemetry-product
+  source: redhat-operators
+  sourceNamespace: openshift-marketplace
+  installPlanApproval: Manual
+  startingCSV: opentelemetry-operator.v0.158.0-202612181007

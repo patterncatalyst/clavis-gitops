@@ -482,3 +482,54 @@ clavis-delivery has no openshift.io/requester (not squatted by a
 self-provisioner). Noted, not fixed: cluster admins can edit the policies
 (accountability boundary); annotated dockercfg Secret creation needs secrets
 create RBAC, which check 20 now guards; kube-system trust is by username prefix.
+
+## D3 observability (2026-12-30)
+
+- Operator opentelemetry-product pinned at opentelemetry-operator.v0.158.0-202612181007
+  (stable, AllNamespaces only), installed by install-operators.sh.
+- observability/: namespace (PSA baseline enforced, label sync off),
+  NetworkPolicies, OpenTelemetryCollector `otel` (Service otel-collector, the
+  endpoint already in both lanes' deploy/), grafana/otel-lgtm 0.44.0 by index
+  digest under anyuid, edge Route to Grafana.
+- Findings, all fixed before commit:
+  - The operator creates its own `otel-collector-networkpolicy` admitting 4317,
+    4318 and 8888 from every namespace; it overrode the clavis policy (a probe
+    pod in `default` reached 4318). `spec.networkPolicy.enabled: false`.
+  - otel-lgtm defaults anonymous visitors to Admin and keeps admin/admin with
+    the login form; set anonymous Viewer (+ viewers_can_edit for Explore),
+    login form and basic auth off. Plugin preinstall from grafana.com off
+    (egress is closed anyway).
+  - Pipelines namespace sync gave `pipeline` edit in the new namespace again;
+    added `observability` to the TektonConfig NotIn list, deleted SA + RBs.
+- clavis-java startup logs were lost (exported before the collector existed);
+  `oc argo rollouts restart` re-exported them. clavis-python exports no logs.
+- verify-observability.sh 17/17 on CRC 4.22.14; negative test (operator
+  NetworkPolicy re-enabled) failed checks 4 and 8 as expected.
+
+### D3 dual review round (2026-12-30)
+
+0 BLOCK; fixed all TRACK + NIT (owner: "Fix all, oauth-proxy"):
+
+- Grafana behind ose-oauth-proxy (separate restricted-v2 Deployment, SA as
+  OAuth client, reencrypt Route, `--openshift-sar` get services in ns,
+  `--openshift-delegate-urls` for bearer tokens + system:auth-delegator).
+  Gotchas: (1) API server is host network, so NetworkPolicy namespace
+  selectors cannot reach it; proxy egress = TCP 6443 anywhere. (2) The OAuth
+  code exchange used the public Route via the router on 443; `--redeem-url` =
+  internal oauth-openshift Service (pods on 6443) + service-CA. (3)
+  `--openshift-group` is accepted but NOT enforced by the openshift provider
+  (a non-member got in): never rely on it. (4) My curl harness lost the
+  second scope because the login form escapes `+` as `&#43;`; a browser is
+  fine. Browser flow tested headless as CRC developer: no access 403, view
+  RoleBinding 200; test OAuth tokens revoked.
+- Grafana: DISABLE_INITIAL_ADMIN_CREATION, anonymous explicit; Viewer write
+  and admin APIs through the datasource proxy all 403 (checked).
+- otel-lgtm runs with drop ALL + no privilege escalation (works under anyuid).
+- admission-observability.yaml: workloads/exec/tokens in the namespace
+  (operator SA exempt, verified it still reconciles) + OTel CRs only in
+  clavis-observability, release admins only. Negative test: without the
+  binding the clavis pipeline SA could create a collector.
+- verify-observability.sh rewritten: 21 checks, controls for the network
+  probes, retries for all telemetry, no empty-to-pass paths, tokens via fd.
+  21/21 live. Loki wiped by backend restarts (emptyDir) until the lane logs
+  again: restart the lane (oc argo rollouts restart) before the Loki check.

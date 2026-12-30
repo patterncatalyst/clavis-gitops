@@ -1,0 +1,15 @@
+# Telemetry from clavis-apps: one OpenTelemetry collector and the
+# grafana/otel-lgtm backend (Grafana, Tempo, Loki, Prometheus in one pod).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: clavis-observability
+  labels:
+    clavis.patterncatalyst.io/side: observability
+    # Baseline, enforced: the otel-lgtm pod runs as root under anyuid (see
+    # lgtm.yaml) and nothing here may be privileged. Set by hand, so OpenShift
+    # stops syncing these labels from the SCCs in use.
+    security.openshift.io/scc.podSecurityLabelSync: "false"
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: baseline
+    pod-security.kubernetes.io/audit: baseline

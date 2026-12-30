@@ -23,11 +23,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: shellcheck
-        run: shellcheck --severity=warning bootstrap/*.sh infrastructure/*.sh tools/*.sh
+        run: shellcheck --severity=warning bootstrap/*.sh infrastructure/*.sh tools/*.sh observability/*.sh
       - name: kustomize build
         run: |
           kubectl kustomize operators >/dev/null
           kubectl kustomize infrastructure >/dev/null
+          kubectl kustomize observability >/dev/null
       - name: operators/ kustomization lists every Subscription manifest
         run: |
           diff <(ls operators/subscription-*.yaml | xargs -n1 basename | sort) \

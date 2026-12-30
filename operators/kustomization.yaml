@@ -9,3 +9,4 @@ resources:
   - subscription-pipelines.yaml
   - subscription-gitops.yaml
   - subscription-rhacs.yaml
+  - subscription-opentelemetry.yaml
