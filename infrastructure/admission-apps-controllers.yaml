@@ -1,0 +1,60 @@
+# RHACS admission does not evaluate requests from ServiceAccounts in
+# kube-system or any openshift-* namespace. For kube-system that is safe in
+# clavis-apps: those controllers (replicaset, job, statefulset, daemonset,
+# deployment, cronjob) expand a parent RHACS already checked. An openshift-*
+# controller can instead turn an object RHACS never sees into pods (a Tekton
+# TaskRun, an Argo CD Application or Rollout synced by the default
+# openshift-gitops instance), and the signed-only policy would not run.
+# This policy refuses workload creates and spec changes in clavis-apps from any
+# openshift-* ServiceAccount. Metadata and status updates still pass (multus,
+# for one, annotates pods). clavis delivers from clavis-delivery
+# (../argocd/), whose controllers RHACS does check.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: clavis-apps-platform-controllers
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Equivalent
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: clavis-apps
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "replicationcontrollers"]
+      - apiGroups: ["apps"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+      - apiGroups: ["batch"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["jobs", "cronjobs"]
+      - apiGroups: ["apps.openshift.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deploymentconfigs"]
+      - apiGroups: ["argoproj.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["rollouts"]
+  validations:
+    - expression: >-
+        !request.userInfo.username.startsWith('system:serviceaccount:openshift-') ||
+        (request.operation == 'UPDATE' && has(object.spec) && has(oldObject.spec) &&
+         object.spec == oldObject.spec)
+      message: >-
+        clavis-apps: openshift-* ServiceAccounts may not create or change
+        workloads here (RHACS admission does not check them); deliver through
+        the clavis-delivery Argo CD instance
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: clavis-apps-platform-controllers
+spec:
+  policyName: clavis-apps-platform-controllers
+  validationActions: ["Deny"]

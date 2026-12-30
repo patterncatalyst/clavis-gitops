@@ -2,6 +2,10 @@
 # AllNamespaces install mode, so the global OperatorGroup in openshift-operators
 # applies and no per-namespace OperatorGroup is needed. The operator then
 # deploys a default Argo CD instance into the openshift-gitops namespace.
+# clavis does not deliver through that instance: RHACS admission skips requests
+# from ServiceAccounts in openshift-* namespaces, so its controllers would bypass
+# the signed-only policy in clavis-apps. The env below lets the clavis
+# RolloutManager be cluster-scoped in clavis-delivery (../argocd/).
 apiVersion: operators.coreos.com/v1alpha1
 kind: Subscription
 metadata:
@@ -14,3 +18,7 @@ spec:
   sourceNamespace: openshift-marketplace
   installPlanApproval: Manual
   startingCSV: openshift-gitops-operator.v1.23.1
+  config:
+    env:
+      - name: CLUSTER_SCOPED_ARGO_ROLLOUTS_NAMESPACES
+        value: clavis-delivery

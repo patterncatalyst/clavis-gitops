@@ -18,5 +18,6 @@ resources:
   - networkpolicy-highside-ingress.yaml
   - admission-highside.yaml
   - admission-pipelines.yaml
+  - admission-apps-controllers.yaml
   - admission-tool-images.yaml
   - tektonconfig.yaml

@@ -7,7 +7,7 @@ apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
   name: clavis-python
-  namespace: openshift-gitops
+  namespace: clavis-delivery
   # Deleting the Application also deletes what it synced into clavis-apps.
   finalizers:
     - resources-finalizer.argocd.argoproj.io
