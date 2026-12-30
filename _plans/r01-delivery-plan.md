@@ -393,3 +393,30 @@ D1 review follow-ups (2026-12-29):
 - Deployments render `replicas: 0`; the Rollout owns the count.
 - Known: clavis-python's OTLP exporter can hang at shutdown with no collector;
   until D3 lands the collector, expect slow pod termination in clavis-apps.
+
+## D2 live run and admission finding (2026-12-29)
+
+- Fresh Java build clavis-java-build-run-zx8rz at 2d91fa5: gate passed,
+  Chains signed sha256:a3383132...; verify-signing all PASS.
+- Promotion commit -> `oc apply -k argocd/` -> canary 50% paused (one pod per
+  digest) -> canary /q/health/ready UP -> `kubectl argo rollouts promote` ->
+  100%, Application Synced + Healthy.
+- Mistaken promotion of an unsigned digest (podman FROM the signed image +
+  LABEL, sha256:20dcdd87...): **the canary pod was admitted and ran.** Abort +
+  `git revert` + apply restored both pods to a3383132 (rollback path works).
+- **Root cause:** RHACS admission does not evaluate requests whose user is a
+  ServiceAccount in kube-system or any openshift-* namespace. Server dry-run of
+  an unsigned ReplicaSet with RBAC held constant (--as-group system:masters):
+  openshift-gitops:argo-rollouts, openshift-foo:bar, kube-system:bar admitted;
+  clavis-apps:bar and a user denied. The Rollouts controller and the default
+  Argo CD application controller both run in openshift-gitops, so nothing Argo
+  delivers into clavis-apps is signature-checked. verify-stackrox missed it
+  because it tests as cluster-admin.
+- (Side note: `oc image append` onto an OCI image yields a v2s2 manifest with
+  OCI layers that CRI-O refuses; use podman build for test images.)
+- Fix options (owner to choose): (a) namespace-scoped RolloutManager in
+  clavis-apps + a dedicated Argo CD instance in a non-openshift namespace
+  (e.g. clavis-delivery), and update the Argo exemption in
+  admission-pipelines; (b) OpenShift ImagePolicy (CRI-O sigstore check at pull,
+  any requester), likely blocked on CRC by the disabled MCO; (c) both.
+  verify-stackrox gains a check that impersonates the delivery controllers.
