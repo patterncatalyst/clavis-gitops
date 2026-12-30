@@ -469,3 +469,16 @@ Dual review round 1 (2026-12-30), fixes applied and live-verified:
 - Still open (pre-existing): Chains signs images named by ANY TaskRun, and the
   RHACS signer policy checks signature not provenance, so admission trusts any
   namespace that can run Tekton. Track for slice E (EC/conftest gate).
+
+Delta secops review (2026-12-30): 0 BLOCK. Fixed: (1) the Argo exemption in
+admission-delivery.yaml now covers only Application status/operation writes by
+the exact application-controller and server SAs (spec unchanged); RolloutManager,
+ArgoCD and AppProject specs are admin/operator only (a changed RolloutManager
+image would run as the SA that reads the key). (2) verify-stackrox check 20 uses
+effective access (who-can: Secrets, exec, attach, port-forward, proxy, token)
+with an allowlist (platform SAs, the RHACS Sensor, delivery controllers,
+release admins); negative-tested with a temporary edit binding. (3) check 23:
+clavis-delivery has no openshift.io/requester (not squatted by a
+self-provisioner). Noted, not fixed: cluster admins can edit the policies
+(accountability boundary); annotated dockercfg Secret creation needs secrets
+create RBAC, which check 20 now guards; kube-system trust is by username prefix.

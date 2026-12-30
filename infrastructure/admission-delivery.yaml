@@ -17,8 +17,15 @@
 #   kubelet, kube-system, the OpenShift pull-secret controller, the operator or
 #   release admins.
 # - Argo CD and Rollouts objects: created and changed by release admins and the
-#   operator; the instance's own controllers may update them (status and
-#   operation fields).
+#   operator. The instance's application controller and server may update an
+#   Application's status and operation, never its spec, nor any other Argo
+#   object: a changed RolloutManager or ArgoCD spec could swap the image of a
+#   controller that can read the signing key, and the server acts for whoever
+#   is signed in to it.
+#
+# Cluster admins can still edit or remove this policy and the
+# clavis-release-admins Group: for them it is an accountability boundary, not
+# enforcement.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -110,8 +117,10 @@ spec:
         !(variables.sub == '' && variables.resource in
           ['applications', 'applicationsets', 'appprojects', 'argocds', 'rolloutmanagers', 'rollouts']) ||
         variables.admin || variables.operator ||
-        (request.operation == 'UPDATE' &&
-         request.userInfo.username.startsWith('system:serviceaccount:clavis-delivery:clavis-argocd-'))
+        (variables.resource == 'applications' && variables.specUnchanged &&
+         request.userInfo.username in [
+           'system:serviceaccount:clavis-delivery:clavis-argocd-application-controller',
+           'system:serviceaccount:clavis-delivery:clavis-argocd-server'])
       message: >-
         clavis-delivery: Argo CD and Rollouts objects are created and changed by
         clavis-release-admins and the GitOps operator

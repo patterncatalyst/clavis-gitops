@@ -32,13 +32,19 @@
 #          and Rollouts controllers                             -> rhacs
 #   19. the same as the openshift-gitops Argo CD controller
 #       (infrastructure/admission-apps-controllers.yaml)        -> vap
-#   20. no RoleBinding in clavis-delivery grants edit, admin or
-#       view (Secret reads there yield controller tokens)       -> none
+#   20. who RBAC lets read Secrets, exec, attach, port-forward, proxy or
+#       mint tokens in clavis-delivery: only platform components, the
+#       delivery controllers and clavis-release-admins
+#       (Secret reads there yield controller tokens)            -> expected
 #   21. a pod in clavis-delivery as the argo-rollouts ServiceAccount,
 #       from a cluster admin outside clavis-release-admins
 #       (infrastructure/admission-delivery.yaml)                -> denied
 #   22. an ephemeral container added to a clavis-apps pod by the same
 #       cluster admin (admission-apps-controllers.yaml)          -> denied
+#   23. clavis-delivery was applied, not created by a project request
+#       (no openshift.io/requester annotation)                  -> applied
+# Checks 21 and 22 prove the policies work; a cluster admin can still edit or
+# remove them and the clavis-release-admins Group.
 #
 # Usage: stackrox/verify-stackrox.sh
 #   SIGNED_IMAGE=<registry/repo@sha256:...> enables checks 13 and 16; check 22 needs a running pod in clavis-apps.
@@ -252,9 +258,30 @@ check "$APPS_NS: unsigned via openshift-gitops Argo CD" \
 # clavis-delivery: the cluster-scoped argo-rollouts ServiceAccount can read every
 # Secret, the Chains key included, so its tokens must stay out of reach.
 DELIVERY_NS=clavis-delivery
-broad_bindings=$(oc get rolebindings -n "$DELIVERY_NS" -o json | jq -r \
-  '[.items[] | select(.roleRef.kind == "ClusterRole" and (.roleRef.name | IN("edit", "admin", "view"))) | .metadata.name] | join(",")')
-check "$DELIVERY_NS: edit/admin/view RoleBindings" "${broad_bindings:-none}" none
+# Effective access, not role names: admission cannot stop Secret reads (each
+# ServiceAccount's dockercfg Secret holds its token), so whoever RBAC lets read
+# Secrets, exec or proxy there must be a platform component (kube-system,
+# openshift-*, the RHACS Sensor in stackrox), a delivery controller or a member
+# of clavis-release-admins.
+release_admins=$(oc get group clavis-release-admins -o json 2>/dev/null | jq -c '.users // []')
+unexpected=$(for verb in "get secrets" "create pods/exec" "create pods/attach" "create pods/portforward" \
+    "create pods/proxy" "create services/proxy" "create serviceaccounts/token"; do
+  # shellcheck disable=SC2086  # $verb is a verb and a resource
+  oc adm policy who-can $verb -n "$DELIVERY_NS" -o json | jq -r --argjson admins "${release_admins:-[]}" '
+    ((.users // [])[] | select(
+       (. as $u | $admins | index($u)) or
+       (startswith("system:serviceaccount:") | not) and startswith("system:") or
+       test("^system:serviceaccount:(kube-system|openshift-[a-z0-9-]+|stackrox):") or
+       test("^system:serviceaccount:clavis-delivery:(argo-rollouts|clavis-argocd-[a-z-]+)$")
+       | not)),
+    ((.groups // [])[] | select(IN("system:masters", "system:cluster-admins", "clavis-release-admins") | not))'
+done | sort -u | paste -sd, -)
+check "$DELIVERY_NS: who can read Secrets, exec, proxy or mint tokens" "${unexpected:-expected}" expected
+# A self-provisioner who creates clavis-delivery before bootstrap would be its
+# admin, and the operator trusts the namespace by name: it must have been
+# applied from infrastructure/namespaces.yaml, not requested as a project.
+requester=$(oc get namespace "$DELIVERY_NS" -o jsonpath='{.metadata.annotations.openshift\.io/requester}')
+check "$DELIVERY_NS: applied, not requested as a project" "${requester:-applied}" applied
 admin_probe() {  # reads a manifest on stdin: denied (by an admission policy) or what happened
   local out
   out=$(oc "$@" --dry-run=server -o name --as=clavis-delivery-probe \
