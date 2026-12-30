@@ -36,18 +36,20 @@
 #       mint tokens in clavis-delivery: only platform components, the
 #       delivery controllers and clavis-release-admins
 #       (Secret reads there yield controller tokens)            -> expected
-#   21. a pod in clavis-delivery as the argo-rollouts ServiceAccount,
+#   21. clavis-delivery was applied, not created by a project request
+#       (no openshift.io/requester annotation)                  -> applied
+#   22. a pod in clavis-delivery as the argo-rollouts ServiceAccount,
 #       from a cluster admin outside clavis-release-admins
 #       (infrastructure/admission-delivery.yaml)                -> denied
-#   22. an ephemeral container added to a clavis-apps pod by the same
+#   23. an ephemeral container added to a clavis-apps pod by the same
 #       cluster admin (admission-apps-controllers.yaml)          -> denied
-#   23. clavis-delivery was applied, not created by a project request
-#       (no openshift.io/requester annotation)                  -> applied
-# Checks 21 and 22 prove the policies work; a cluster admin can still edit or
+# Checks 22 and 23 prove the policies work; a cluster admin can still edit or
 # remove them and the clavis-release-admins Group.
 #
 # Usage: stackrox/verify-stackrox.sh
-#   SIGNED_IMAGE=<registry/repo@sha256:...> enables checks 13 and 16; check 22 needs a running pod in clavis-apps.
+#   SIGNED_IMAGE=<registry/repo@sha256:...> enables checks 13 and 16.
+#   Check 22 runs once argocd/ is applied and check 23 once a pod runs in
+#   clavis-apps; until then each prints a SKIP line.
 # Needs oc logged in as a cluster admin, roxctl matching Central, jq and curl.
 # Writes only the temporary ImageStream for check 12, deleted on exit. The API
 # token reaches roxctl alone, through that command's environment, and the admin
@@ -79,6 +81,9 @@ check() {
     printf 'FAIL  %-58s (%s, wanted %s)\n' "$label" "${got:-no result}" "$want"
     fail=1
   fi
+}
+skip() {  # <label> <reason>: a check whose subject does not exist yet; not a failure
+  printf 'SKIP  %-58s (%s)\n' "$1" "$2"
 }
 
 work=$(mktemp -d)
@@ -263,19 +268,39 @@ DELIVERY_NS=clavis-delivery
 # Secrets, exec or proxy there must be a platform component (kube-system,
 # openshift-*, the RHACS Sensor in stackrox), a delivery controller or a member
 # of clavis-release-admins.
-release_admins=$(oc get group clavis-release-admins -o json 2>/dev/null | jq -c '.users // []')
-unexpected=$(for verb in "get secrets" "create pods/exec" "create pods/attach" "create pods/portforward" \
-    "create pods/proxy" "create services/proxy" "create serviceaccounts/token"; do
-  # shellcheck disable=SC2086  # $verb is a verb and a resource
-  oc adm policy who-can $verb -n "$DELIVERY_NS" -o json | jq -r --argjson admins "${release_admins:-[]}" '
+review_failed=""
+# Without the Group every release-admin user reads as unexpected; say why.
+release_admins=$(oc get group clavis-release-admins -o json | jq -c '.users // []') ||
+  { release_admins='[]'; review_failed="group clavis-release-admins"; }
+who_can() {  # <verb> <resource> [subresource]: the access review as JSON, or fail
+  local out
+  # oc warns that discovery does not list serviceaccounts/token, then evaluates
+  # it anyway; drop only that warning.
+  out=$(oc adm policy who-can "$1" "$2" ${3:+--subresource="$3"} -n "$DELIVERY_NS" -o json \
+        2> >(grep -v "doesn't have a subresource 'serviceaccounts/token'" >&2)) || return 1
+  jq -e '.kind == "ResourceAccessReviewResponse"' <<<"$out" >/dev/null || return 1
+  printf '%s\n' "$out"
+}
+unexpected=""
+for access in "get secrets" "create pods exec" "create pods attach" "create pods portforward" \
+    "create pods proxy" "create services proxy" "create serviceaccounts token"; do
+  read -r verb resource subresource <<<"$access"
+  if ! review=$(who_can "$verb" "$resource" "$subresource"); then
+    review_failed+="${review_failed:+; }$access"
+    continue
+  fi
+  unexpected+=$(jq -r --argjson admins "$release_admins" '
     ((.users // [])[] | select(
        (. as $u | $admins | index($u)) or
        (startswith("system:serviceaccount:") | not) and startswith("system:") or
        test("^system:serviceaccount:(kube-system|openshift-[a-z0-9-]+|stackrox):") or
        test("^system:serviceaccount:clavis-delivery:(argo-rollouts|clavis-argocd-[a-z-]+)$")
        | not)),
-    ((.groups // [])[] | select(IN("system:masters", "system:cluster-admins", "clavis-release-admins") | not))'
-done | sort -u | paste -sd, -)
+    ((.groups // [])[] | select(IN("system:masters", "system:cluster-admins", "clavis-release-admins") | not))' <<<"$review")$'\n'
+done
+unexpected=$(printf '%s' "$unexpected" | sed '/^$/d' | sort -u | paste -sd, -)
+# A failed review must not read as "nobody unexpected".
+[[ -z $review_failed ]] || unexpected="lookup failed for: $review_failed"
 check "$DELIVERY_NS: who can read Secrets, exec, proxy or mint tokens" "${unexpected:-expected}" expected
 # A self-provisioner who creates clavis-delivery before bootstrap would be its
 # admin, and the operator trusts the namespace by name: it must have been
@@ -290,16 +315,21 @@ admin_probe() {  # reads a manifest on stdin: denied (by an admission policy) or
         $out == *"clavis-apps: only clavis-release-admins add ephemeral containers"* ]]; then echo denied
   else echo "${out:-admitted}" | head -1; fi
 }
-check "$DELIVERY_NS: pod as argo-rollouts from outside release admins" \
-  "$(printf 'apiVersion: v1\nkind: Pod\nmetadata: {name: probe, namespace: %s}\nspec: {serviceAccountName: argo-rollouts, containers: [{name: c, image: "%s", command: [sleep, "3600"]}]}\n' \
-     "$DELIVERY_NS" "$UNSIGNED_IMAGE" | admin_probe create -f -)" denied
+rollouts_sa=$(oc get serviceaccount argo-rollouts -n "$DELIVERY_NS" --ignore-not-found -o name)
+if [[ -n $rollouts_sa ]]; then
+  check "$DELIVERY_NS: pod as argo-rollouts from outside release admins" \
+    "$(printf 'apiVersion: v1\nkind: Pod\nmetadata: {name: probe, namespace: %s}\nspec: {serviceAccountName: argo-rollouts, containers: [{name: c, image: "%s", command: [sleep, "3600"]}]}\n' \
+       "$DELIVERY_NS" "$UNSIGNED_IMAGE" | admin_probe create -f -)" denied
+else
+  skip "$DELIVERY_NS: pod as argo-rollouts from outside release admins" "argocd/ not applied yet"
+fi
 apps_pod=$(oc get pods -n "$APPS_NS" --field-selector=status.phase=Running -o name | head -1)
 if [[ -n $apps_pod ]]; then
   check "$APPS_NS: ephemeral container from outside release admins" \
     "$(admin_probe patch -n "$APPS_NS" "$apps_pod" --subresource=ephemeralcontainers --type=strategic \
        -p "{\"spec\":{\"ephemeralContainers\":[{\"name\":\"probe\",\"image\":\"$UNSIGNED_IMAGE\"}]}}")" denied
 else
-  check "$APPS_NS: ephemeral container from outside release admins" "no running pod" denied
+  skip "$APPS_NS: ephemeral container from outside release admins" "no running pod in $APPS_NS"
 fi
 
 unset rox_token admin_pw
