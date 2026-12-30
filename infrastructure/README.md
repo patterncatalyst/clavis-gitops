@@ -19,7 +19,7 @@ infrastructure/verify-signing.sh     # after the signing key exists; add an imag
 
 | File | What it creates |
 |---|---|
-| `namespaces.yaml` | `clavis` (low side, Java lane), `clavis-highside` (high side, Python lane), `clavis-transfer` (the high side's verified inputs: mirrored base images and source bundles) and `clavis-apps` (delivery: only images signed by the Chains key are admitted, see `stackrox/`) |
+| `namespaces.yaml` | `clavis` (low side, Java lane), `clavis-highside` (high side, Python lane), `clavis-transfer` (the high side's verified inputs: mirrored base images and source bundles), `clavis-apps` (delivery: only images signed by the Chains key are admitted, see `stackrox/`) and `clavis-delivery` (the clavis Argo CD instance and Rollouts controller; not openshift-* so RHACS checks what they create) |
 | `rbac-apps.yaml` | `clavis-apps` ServiceAccounts may pull from the two build namespaces' image streams (`system:image-puller`), which StackRox also uses to read signatures. The grant is to the namespace's ServiceAccount group: pull is the least a workload needs, and the signer policy, not the pull right, decides what runs |
 | `rbac-registry.yaml` | ServiceAccount `clavis-registry` in `clavis`, holding only `system:image-builder`: the identity behind the Java lane's registry credential |
 | `rbac-highside.yaml` | `clavis-builder`, the least-privilege ServiceAccount high-side PipelineRuns and BuildRuns run as (see below) |
@@ -29,7 +29,9 @@ infrastructure/verify-signing.sh     # after the signing key exists; add an imag
 | `networkpolicy-highside.yaml` | Denies all egress from `clavis-highside` except same-namespace, DNS, the internal registry, StackRox Central and the Kubernetes API |
 | `networkpolicy-highside-ingress.yaml` | Denies ingress to `clavis-highside` except from the same namespace, and lets the router reach only the mirror pod |
 | `admission-highside.yaml` | Admission policies: a high-side BuildRun names a Build, runs as `clavis-builder` and overrides nothing; a high-side Build uses the gated `buildah-airgap` strategy |
-| `admission-pipelines.yaml` | Admission policies: in the clavis namespaces only `clavis-release-admins`, `system:masters` or Argo CD write Pipelines, Tasks, StepActions, Builds and BuildStrategies; `clavis-*` Pipeline names are reserved for those namespaces; a run of a `clavis-*` pipeline must be in one, reference the Pipeline by name, use the cluster's Central and registry, and override no pod template, task spec, `managedBy` or ServiceAccount; no run may resolve a Pipeline out of a clavis namespace |
+| `admission-apps-controllers.yaml` | RHACS admission skips requests from ServiceAccounts in kube-system and openshift-* namespaces. In `clavis-apps`, this policy refuses workload creates and spec changes (Pods, ReplicaSets, Deployments, StatefulSets, DaemonSets, Jobs, CronJobs, ReplicationControllers, DeploymentConfigs, Rollouts) from any openshift-* ServiceAccount, so no platform controller can bypass the signer policy; delivery runs from `clavis-delivery` |
+| `admission-delivery.yaml` | `clavis-delivery` holds the Argo CD and Rollouts controllers; the cluster-scoped Rollouts ServiceAccount can read every Secret, the Chains key included. Only the GitOps operator, kube-system controllers and `clavis-release-admins` create or change workloads there; only release admins exec, attach, port-forward or add ephemeral containers; ServiceAccount tokens go only to the kubelet and platform controllers; Argo CD and Rollouts objects are written by release admins and the operator. RBAC is the first control: no `edit`, `admin` or `view` RoleBinding there for anyone else (`tektonconfig.yaml` keeps Tekton's `pipeline` ServiceAccount out) |
+| `admission-pipelines.yaml` | Admission policies: in the clavis namespaces only `clavis-release-admins` or `system:masters` write Pipelines, Tasks, StepActions, Builds and BuildStrategies; `clavis-*` Pipeline names are reserved for those namespaces; a run of a `clavis-*` pipeline must be in one, reference the Pipeline by name, use the cluster's Central and registry, and override no pod template, task spec, `managedBy` or ServiceAccount; no run may resolve a Pipeline out of a clavis namespace |
 | `tektonconfig.yaml` | TektonConfig settings, applied server-side so only these fields are owned here. Chains: key signer (x509), image signatures and PipelineRun provenance stored in the OCI registry, no TaskRun attestations, no transparency log. Resolvers: git, hub, bundles and http off for the whole cluster; the cluster resolver may not read from the clavis namespaces. Keep every TektonConfig setting in this file: a second server-side apply under the same field manager drops the fields this one owns |
 | `signing-key.sh` | The key Chains signs with: an ECDSA P-256 key made by openssl, written to `openshift-pipelines/signing-secrets` as `x509.pem` with its public half as `cosign.pub`, then the Chains controller pod is recreated and checked for the key. Refuses to replace a key without `--replace`. `test-signing-key.sh` runs its cases offline |
 | `registry-auth.sh` | Secret `clavis-registry-auth` in each build namespace: a bound token for a registry-scoped ServiceAccount (`clavis-registry` in `clavis`, `clavis-builder` in `clavis-highside`), 7 days by default (`REGISTRY_TOKEN_DAYS`), as `.dockerconfigjson` and `config.json`, so syft can read the image and oras can push the SBOM. The expiry is in annotation `clavis.patterncatalyst.io/expires`. Re-run to rotate; deleting the ServiceAccount revokes a token early |
@@ -142,7 +144,7 @@ cluster resolver and a local run produced identical attestations), so the name
 is only as trustworthy as the rules about who can produce it:
 
 - `admission-pipelines.yaml`: only members of `clavis-release-admins` (or
-  `system:masters`, or Argo CD) change a Pipeline, Task, StepAction, Build or
+  `system:masters`) change a Pipeline, Task, StepAction, Build or
   BuildStrategy in the clavis namespaces. The `pipeline` ServiceAccount every
   run uses holds `edit` there and could otherwise rewrite the gate it runs. A
   `clavis-*` Pipeline cannot exist elsewhere, and a run carrying a `clavis-*`
@@ -179,12 +181,12 @@ OpenShift Local a new member waited about 80 seconds before a write was
 admitted. On a cluster where the bootstrap admin signs in as `kube:admin`, add
 real named users instead.
 
-When Argo CD later syncs this directory, give the Application
-`ServerSideApply=true` so it shares field ownership with the operator, and put
-it in an AppProject limited to this repository and the clavis namespaces. The
-exemption trusts the default instance's application controller, so anyone who
-can create Applications in `openshift-gitops` under the default AppProject
-could deploy definitions as that identity.
+Argo CD does not sync this directory: a release admin applies it with
+`tools/with-tool-images.sh`, and the clavis Argo CD instance in
+`clavis-delivery` delivers only the applications (`../argocd/`). The default
+`openshift-gitops` instance is disabled (`../operators/subscription-gitops.yaml`):
+RHACS admission skips openshift-* ServiceAccounts, so a cluster-admin Argo CD
+there could remove these policies and deliver unsigned images.
 
 Deploy-time admission checks the signature only: RHACS has no field for the
 provenance, so `verify-signing.sh` checks it (see "What admission proves" in

@@ -41,6 +41,17 @@ metadata:
   name: clavis-apps
   labels:
     clavis.patterncatalyst.io/side: delivery
-    # The GitOps operator grants the openshift-gitops instance's controller
+    # The GitOps operator grants the clavis Argo CD instance (clavis-delivery)
     # Roles in this namespace.
-    argocd.argoproj.io/managed-by: openshift-gitops
+    argocd.argoproj.io/managed-by: clavis-delivery
+---
+# Delivery controllers: the clavis Argo CD instance and the Argo Rollouts
+# controller. Not an openshift-* namespace on purpose: RHACS admission skips
+# requests from ServiceAccounts in kube-system and openshift-* namespaces, and
+# everything these controllers create in clavis-apps must be checked.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: clavis-delivery
+  labels:
+    clavis.patterncatalyst.io/side: delivery-controllers

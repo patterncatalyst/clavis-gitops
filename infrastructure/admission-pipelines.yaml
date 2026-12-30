@@ -21,8 +21,8 @@
 # which the apiserver sets and nobody can change.
 #   - clavis-build-definitions: in the clavis namespaces, Pipelines, Tasks,
 #     StepActions, Builds and BuildStrategies are written only by members of the
-#     OpenShift Group clavis-release-admins, system:masters, or Argo CD's
-#     application controller. An update that leaves spec, owner references and
+#     OpenShift Group clavis-release-admins or system:masters (Argo CD delivers
+#     only the applications, from clavis-delivery). An update that leaves spec, owner references and
 #     finalizers alone (a label, an annotation) is allowed for anyone RBAC
 #     allows. The namespace controller and garbage collector may delete, so the
 #     namespace can be removed.
@@ -62,10 +62,8 @@ spec:
   variables:
     - name: releaseAdmin
       expression: >-
-        request.userInfo.username ==
-        'system:serviceaccount:openshift-gitops:openshift-gitops-argocd-application-controller' ||
-        (has(request.userInfo.groups) &&
-         request.userInfo.groups.exists(g, g == 'clavis-release-admins' || g == 'system:masters'))
+        has(request.userInfo.groups) &&
+        request.userInfo.groups.exists(g, g == 'clavis-release-admins' || g == 'system:masters')
     # Cascading deletes when the namespace is removed. Owner references cannot be
     # added by anyone else (metadataOnly pins them), so the garbage collector can
     # only remove what an admin made dependent.

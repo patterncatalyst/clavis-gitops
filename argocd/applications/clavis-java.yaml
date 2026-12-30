@@ -7,7 +7,7 @@ apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
   name: clavis-java
-  namespace: openshift-gitops
+  namespace: clavis-delivery
   # Deleting the Application also deletes what it synced into clavis-apps.
   finalizers:
     - resources-finalizer.argocd.argoproj.io
@@ -21,7 +21,7 @@ spec:
     path: deploy
     kustomize:
       images:
-        - clavis-java=image-registry.openshift-image-registry.svc:5000/clavis/clavis-java@sha256:f4443d5aa5651c622a33de54c87d9ced331737716998a23f05bc60d3f0b6a630
+        - clavis-java=image-registry.openshift-image-registry.svc:5000/clavis/clavis-java@sha256:a3383132911ba842153263ee65c40eaccd22e9335c0210f1350552dc84e8461d
   destination:
     server: https://kubernetes.default.svc
     namespace: clavis-apps

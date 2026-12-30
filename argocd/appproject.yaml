@@ -8,7 +8,7 @@ apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
   name: clavis
-  namespace: openshift-gitops
+  namespace: clavis-delivery
 spec:
   description: clavis lanes delivered by signed digest into clavis-apps
   sourceRepos:

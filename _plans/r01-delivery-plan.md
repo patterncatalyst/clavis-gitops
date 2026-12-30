@@ -393,3 +393,92 @@ D1 review follow-ups (2026-12-29):
 - Deployments render `replicas: 0`; the Rollout owns the count.
 - Known: clavis-python's OTLP exporter can hang at shutdown with no collector;
   until D3 lands the collector, expect slow pod termination in clavis-apps.
+
+## D2 live run and admission finding (2026-12-29)
+
+- Fresh Java build clavis-java-build-run-zx8rz at 2d91fa5: gate passed,
+  Chains signed sha256:a3383132...; verify-signing all PASS.
+- Promotion commit -> `oc apply -k argocd/` -> canary 50% paused (one pod per
+  digest) -> canary /q/health/ready UP -> `kubectl argo rollouts promote` ->
+  100%, Application Synced + Healthy.
+- Mistaken promotion of an unsigned digest (podman FROM the signed image +
+  LABEL, sha256:20dcdd87...): **the canary pod was admitted and ran.** Abort +
+  `git revert` + apply restored both pods to a3383132 (rollback path works).
+- **Root cause:** RHACS admission does not evaluate requests whose user is a
+  ServiceAccount in kube-system or any openshift-* namespace. Server dry-run of
+  an unsigned ReplicaSet with RBAC held constant (--as-group system:masters):
+  openshift-gitops:argo-rollouts, openshift-foo:bar, kube-system:bar admitted;
+  clavis-apps:bar and a user denied. The Rollouts controller and the default
+  Argo CD application controller both run in openshift-gitops, so nothing Argo
+  delivers into clavis-apps is signature-checked. verify-stackrox missed it
+  because it tests as cluster-admin.
+- (Side note: `oc image append` onto an OCI image yields a v2s2 manifest with
+  OCI layers that CRI-O refuses; use podman build for test images.)
+- Fix options (owner to choose): (a) namespace-scoped RolloutManager in
+  clavis-apps + a dedicated Argo CD instance in a non-openshift namespace
+  (e.g. clavis-delivery), and update the Argo exemption in
+  admission-pipelines; (b) OpenShift ImagePolicy (CRI-O sigstore check at pull,
+  any requester), likely blocked on CRC by the disabled MCO; (c) both.
+  verify-stackrox gains a check that impersonates the delivery controllers.
+
+Fix applied (owner chose: move controllers), 2026-12-29:
+
+- Dedicated namespace-scoped Argo CD `clavis` and a cluster-scoped
+  RolloutManager in `clavis-delivery` (Subscription env
+  CLUSTER_SCOPED_ARGO_ROLLOUTS_NAMESPACES=clavis-delivery). Not a
+  namespace-scoped RolloutManager in clavis-apps: its controller image would
+  sit inside the signed-only namespace and violate the signer policy.
+- `infrastructure/admission-apps-controllers.yaml`: refuse workload creates and
+  spec changes in clavis-apps from any openshift-* ServiceAccount (Tekton,
+  the default Argo CD instance, and any other platform controller).
+- Migration: clear the old Applications' finalizers and delete them (workloads
+  orphaned, no pod restarts), delete the old AppProject and RolloutManager,
+  apply operators/, infrastructure/, argocd/; the new instance adopted both
+  apps.
+- Re-run: unsigned promotion now fails at the Argo sync (the Deployment patch
+  is denied by "clavis: image not signed by the Chains key"); no canary is
+  created and the running pods stay on a3383132. `git revert` + `oc apply -k
+  argocd/` returned the Application to Synced in ~3s.
+- verify-stackrox gains three impersonation checks (clavis-delivery Argo CD and
+  Rollouts -> RHACS denial; openshift-gitops Argo CD -> VAP denial); all pass.
+- Open: the break-glass VAP still exempts only kube-system/openshift-infra
+  controllers, so a release admin's break-glass on a Rollout stalls (fails
+  closed); the Argo exemption in admission-pipelines still names the
+  openshift-gitops controller (Argo here delivers only apps). Revisit in E.
+
+Dual review round 1 (2026-12-30), fixes applied and live-verified:
+
+- BLOCK (secops M1, verified live): Tekton's namespace sync gave the `pipeline`
+  SA `edit` in clavis-delivery; a pod there could run as the cluster-scoped
+  argo-rollouts SA, which can read every Secret (the Chains key). Fixed:
+  TektonConfig namespaceSync.namespaceSelector excludes the delivery
+  namespaces (pipeline SA + bindings deleted by hand, not recreated);
+  infrastructure/admission-delivery.yaml limits workloads, exec/attach/
+  port-forward/ephemeral containers, TokenRequests, SA-token Secrets and Argo
+  objects in clavis-delivery. Secret reads (each SA's dockercfg token) can
+  only be closed by RBAC: verify-stackrox checks no edit/admin/view bindings.
+- Default openshift-gitops instance disabled (DISABLE_DEFAULT_ARGOCD_INSTANCE);
+  its exemption in admission-pipelines removed.
+- clavis-apps: ephemeral containers only for clavis-release-admins.
+- ArgoCD disableAdmin; doc fixes (README layout + apply order, kustomization
+  header with teardown order, infrastructure README, verify header).
+- Gotcha: in VAP CEL, `request.subResource` is ABSENT (not "") on a request for
+  the object itself; `has()` guard needed, or every pod create fails closed.
+- Live: verify-stackrox 20/20, verify-pipeline-identity 36/36; non-admin
+  cluster admin denied `oc exec` and `oc create token` in clavis-delivery.
+- Still open (pre-existing): Chains signs images named by ANY TaskRun, and the
+  RHACS signer policy checks signature not provenance, so admission trusts any
+  namespace that can run Tekton. Track for slice E (EC/conftest gate).
+
+Delta secops review (2026-12-30): 0 BLOCK. Fixed: (1) the Argo exemption in
+admission-delivery.yaml now covers only Application status/operation writes by
+the exact application-controller and server SAs (spec unchanged); RolloutManager,
+ArgoCD and AppProject specs are admin/operator only (a changed RolloutManager
+image would run as the SA that reads the key). (2) verify-stackrox check 20 uses
+effective access (who-can: Secrets, exec, attach, port-forward, proxy, token)
+with an allowlist (platform SAs, the RHACS Sensor, delivery controllers,
+release admins); negative-tested with a temporary edit binding. (3) check 23:
+clavis-delivery has no openshift.io/requester (not squatted by a
+self-provisioner). Noted, not fixed: cluster admins can edit the policies
+(accountability boundary); annotated dockercfg Secret creation needs secrets
+create RBAC, which check 20 now guards; kube-system trust is by username prefix.

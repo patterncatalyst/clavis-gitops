@@ -1,9 +1,14 @@
-# Delivery: apply with `oc apply -k argocd/` as a release admin after
-# infrastructure/. Argo CD then keeps clavis-apps in step with the digests in
-# applications/.
+# Delivery: apply with `oc apply -k argocd/` as a release admin, after
+# operators/ is installed (the ArgoCD and RolloutManager CRDs, and the
+# Subscription env that allows the cluster-scoped RolloutManager here) and
+# infrastructure/ (which creates clavis-delivery and its admission policy).
+# Argo CD then keeps clavis-apps in step with the digests in applications/.
+# Teardown: delete the Applications first (their finalizer removes what they
+# synced), then the ArgoCD, RolloutManager and the namespace.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
+  - argocd.yaml
   - appproject.yaml
   - rolloutmanager.yaml
   - applications/clavis-java.yaml
