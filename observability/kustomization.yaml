@@ -1,0 +1,14 @@
+# Observability for clavis-apps. Needs the Red Hat build of OpenTelemetry
+# operator (../operators/subscription-opentelemetry.yaml) installed first, for
+# the OpenTelemetryCollector API. grafana-proxy starts once
+# grafana-proxy-session.sh has created its cookie Secret. Apply as a member of
+# clavis-release-admins: oc apply -k observability/
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - admission-observability.yaml
+  - networkpolicy.yaml
+  - collector.yaml
+  - lgtm.yaml
+  - grafana-proxy.yaml

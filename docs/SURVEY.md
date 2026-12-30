@@ -21,5 +21,7 @@ Notes:
 - uv: installed locally (pin exact version in each repo's lockfile).
 
 Operator CSVs, installed on the live cluster and pinned in operators/ (Manual approval, startingCSV):
-- OpenShift Pipelines 1.25.0 (with Tekton Chains 0.30 and Shipwright 0.20), OpenShift GitOps 1.23.1, RHACS 5.0.2
-- Still to record: Argo Rollouts and OpenTelemetry, with the delivery phase that installs them
+- OpenShift Pipelines 1.25.0 (with Tekton Chains 0.30 and Shipwright 0.20), OpenShift GitOps 1.23.1 (Argo CD 3.x and Argo Rollouts 1.11 through its RolloutManager), RHACS 5.0.2, Red Hat build of OpenTelemetry 0.158.0 (opentelemetry-operator.v0.158.0-202612181007)
+- kubectl-argo-rollouts 1.11.0 (the `oc argo rollouts` plugin)
+- Telemetry backend: docker.io/grafana/otel-lgtm:0.44.0 @sha256:9fe7517699e00adb1573b52f5c6217813b1360090629e1f115e2d9f5721a53a2 (index; Grafana 13.4, Tempo 3.1, Loki 3.7, Prometheus 3.17)
+- Grafana sign-in: registry.redhat.io/openshift4/ose-oauth-proxy-rhel9:v4.22 @sha256:ecdcee3b48b1aaa83ade9ad70736b04eef5375b5d878d7af97026468de482c9c (index)

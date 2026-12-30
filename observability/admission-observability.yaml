@@ -1,0 +1,150 @@
+# Two guards for the telemetry layer.
+#
+# clavis-observability-workloads: the namespace runs a root pod (otel-lgtm under
+# anyuid) and grafana-proxy, the OAuth client in front of every query. As in
+# clavis-delivery, only release admins, the OpenTelemetry operator (which owns
+# the collector) and kube-system controllers create or change pod specs; only
+# release admins exec, attach, port-forward, proxy through the API server (which
+# would reach Grafana around grafana-proxy) or add ephemeral containers; tokens
+# go only to the kubelet and platform controllers. RBAC is the first control:
+# tektonconfig.yaml keeps Tekton's pipeline ServiceAccount (edit) out.
+#
+# clavis-otel-resources: the operator adds its CRDs to the default edit role, so
+# any ServiceAccount with edit somewhere (Tekton's pipeline in clavis and
+# clavis-highside) could create a collector or an Instrumentation, and the
+# operator would build the workload for it. OpenTelemetry objects are allowed
+# only in clavis-observability, written by release admins and the operator
+# (which may rewrite a spec when it upgrades); others may update them without
+# changing their spec. The rule covers every resource in the opentelemetry.io
+# group, so a CRD a later operator version adds is covered too.
+#
+# Cluster admins can still edit or remove these policies.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: clavis-observability-workloads
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Equivalent
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: clavis-observability
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "replicationcontrollers", "secrets", "pods/ephemeralcontainers", "serviceaccounts/token"]
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        operations: ["CONNECT"]
+        resources: ["pods/exec", "pods/attach", "pods/portforward", "pods/proxy", "services/proxy"]
+      - apiGroups: ["apps"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+      - apiGroups: ["batch"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["jobs", "cronjobs"]
+      - apiGroups: ["apps.openshift.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deploymentconfigs"]
+  variables:
+    - name: admin
+      expression: >-
+        has(request.userInfo.groups) &&
+        request.userInfo.groups.exists(g, g == 'clavis-release-admins' || g == 'system:masters')
+    - name: operator
+      expression: >-
+        request.userInfo.username ==
+        'system:serviceaccount:openshift-operators:opentelemetry-operator-controller-manager'
+    - name: kubeSystem
+      expression: request.userInfo.username.startsWith('system:serviceaccount:kube-system:')
+    - name: resource
+      expression: request.resource.resource
+    # subResource is absent, not empty, on a request for the object itself.
+    - name: sub
+      expression: "has(request.subResource) ? request.subResource : ''"
+    - name: specUnchanged
+      expression: >-
+        request.operation == 'UPDATE' && has(object.spec) && has(oldObject.spec) &&
+        object.spec == oldObject.spec
+  validations:
+    - expression: >-
+        !(variables.sub == '' && variables.resource in
+          ['pods', 'replicationcontrollers', 'deployments', 'replicasets', 'statefulsets',
+           'daemonsets', 'jobs', 'cronjobs', 'deploymentconfigs']) ||
+        variables.admin || variables.operator || variables.kubeSystem || variables.specUnchanged
+      message: >-
+        clavis-observability: only the OpenTelemetry operator, kube-system
+        controllers and clavis-release-admins create or change workloads here
+    - expression: >-
+        !(variables.sub in ['exec', 'attach', 'portforward', 'ephemeralcontainers', 'proxy']) ||
+        variables.admin
+      message: >-
+        clavis-observability: only clavis-release-admins exec, attach,
+        port-forward, proxy through the API server or add ephemeral containers
+        here
+    - expression: >-
+        !(variables.resource == 'serviceaccounts' && variables.sub == 'token') ||
+        variables.admin || variables.operator || variables.kubeSystem ||
+        request.userInfo.username ==
+          'system:serviceaccount:openshift-infra:serviceaccount-pull-secrets-controller' ||
+        (has(request.userInfo.groups) && request.userInfo.groups.exists(g, g == 'system:nodes'))
+      message: >-
+        clavis-observability: ServiceAccount tokens are issued only to the
+        kubelet, platform controllers and clavis-release-admins
+    - expression: >-
+        !(variables.resource == 'secrets' && variables.sub == '' &&
+          has(object.type) && object.type == 'kubernetes.io/service-account-token') ||
+        variables.admin || variables.operator || variables.kubeSystem
+      message: >-
+        clavis-observability: service-account-token Secrets are created only by
+        platform controllers and clavis-release-admins
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: clavis-observability-workloads
+spec:
+  policyName: clavis-observability-workloads
+  validationActions: ["Deny"]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: clavis-otel-resources
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Equivalent
+    resourceRules:
+      - apiGroups: ["opentelemetry.io"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["*"]
+  validations:
+    - expression: request.namespace == 'clavis-observability'
+      message: >-
+        OpenTelemetry objects belong in clavis-observability only
+    - expression: >-
+        (has(request.userInfo.groups) &&
+         request.userInfo.groups.exists(g, g == 'clavis-release-admins' || g == 'system:masters')) ||
+        request.userInfo.username ==
+          'system:serviceaccount:openshift-operators:opentelemetry-operator-controller-manager' ||
+        (request.operation == 'UPDATE' && has(object.spec) && has(oldObject.spec) &&
+         object.spec == oldObject.spec)
+      message: >-
+        clavis-observability: OpenTelemetry objects are written by
+        clavis-release-admins and the OpenTelemetry operator; others may not
+        change their spec
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: clavis-otel-resources
+spec:
+  policyName: clavis-otel-resources
+  validationActions: ["Deny"]

@@ -1,0 +1,37 @@
+# The collector the lanes export to. The operator names its Service
+# <name>-collector, so `otel` gives otel-collector.clavis-observability.svc,
+# the endpoint in both lanes' deploy/ manifests. OTLP over HTTP (4318) and
+# gRPC (4317) in; everything out to the otel-lgtm backend.
+apiVersion: opentelemetry.io/v1beta1
+kind: OpenTelemetryCollector
+metadata:
+  name: otel
+  namespace: clavis-observability
+spec:
+  mode: deployment
+  # The operator otherwise adds its own NetworkPolicy that admits OTLP and the
+  # metrics port from every namespace, widening networkpolicy.yaml.
+  networkPolicy:
+    enabled: false
+  replicas: 1
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 256Mi}
+  config:
+    receivers:
+      otlp:
+        protocols:
+          grpc: {endpoint: "0.0.0.0:4317"}
+          http: {endpoint: "0.0.0.0:4318"}
+    processors:
+      # Refuse data before the pod runs out of memory, then batch the rest.
+      memory_limiter: {check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 20}
+      batch: {}
+    exporters:
+      otlphttp/lgtm:
+        endpoint: http://lgtm.clavis-observability.svc:4318
+    service:
+      pipelines:
+        traces: {receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlphttp/lgtm]}
+        metrics: {receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlphttp/lgtm]}
+        logs: {receivers: [otlp], processors: [memory_limiter, batch], exporters: [otlphttp/lgtm]}

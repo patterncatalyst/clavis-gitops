@@ -1,0 +1,108 @@
+# Telemetry comes in from clavis-apps and leaves only through grafana-proxy, to
+# a signed-in user.
+# Ingress: the collector takes OTLP from clavis-apps only; the backend takes
+# OTLP from the collector and Grafana requests from grafana-proxy; the proxy
+# takes HTTPS from the router. Egress: the collector reaches the backend, the
+# proxy reaches the backend, the API server and the OAuth server, and every pod
+# reaches cluster DNS. Nothing connects off the cluster directly; DNS queries,
+# which the cluster resolver forwards upstream, are the residual channel for a
+# compromised pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: clavis-observability
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: clavis-observability
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: openshift-dns}
+      ports:
+        - {protocol: UDP, port: 5353}
+        - {protocol: TCP, port: 5353}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: collector-from-apps
+  namespace: clavis-observability
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/component: opentelemetry-collector}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: clavis-apps}
+      ports:
+        - {protocol: TCP, port: 4317}
+        - {protocol: TCP, port: 4318}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: lgtm}
+      ports:
+        - {protocol: TCP, port: 4318}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: lgtm-from-collector-and-proxy
+  namespace: clavis-observability
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: lgtm}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/component: opentelemetry-collector}
+      ports:
+        - {protocol: TCP, port: 4318}
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: grafana-proxy}
+      ports:
+        - {protocol: TCP, port: 3000}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: grafana-proxy
+  namespace: clavis-observability
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: grafana-proxy}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # The router, by the label OpenShift documents for it; it also matches a
+    # router on the host network. Only cluster admins label namespaces.
+    - from:
+        - namespaceSelector:
+            matchLabels: {policy-group.network.openshift.io/ingress: ""}
+      ports:
+        - {protocol: TCP, port: 8443}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: lgtm}
+      ports:
+        - {protocol: TCP, port: 3000}
+    # Token and access reviews (API server) and the OAuth code exchange (OAuth
+    # server), both on 6443. The API server runs on the host network, so no
+    # namespace or pod selector matches it and its address differs per
+    # cluster: the rule allows port 6443 to any address. A 6443 listener off
+    # the cluster is the residual.
+    - ports:
+        - {protocol: TCP, port: 6443}

@@ -1,0 +1,113 @@
+# grafana/otel-lgtm 0.44.0 (Grafana 13.4, Tempo, Loki, Prometheus), pinned by
+# its multi-arch index digest. Not exposed: Grafana is reached only through
+# grafana-proxy.yaml, which signs users in with OpenShift. Storage is an emptyDir: telemetry is lost when
+# the pod restarts, which suits a workshop and nothing else.
+#
+# The image owns its data directories as UID 0, so it runs under the anyuid SCC
+# through its own ServiceAccount. Its securityContext is only runAsUser: 0:
+# anyuid allows no seccomp profile, and asking for one makes SCC admission pick
+# restricted-v2 again, where Grafana cannot write its data directory. It is the
+# only clavis pod outside restricted-v2. It still drops every capability and
+# privilege escalation, and mounts no ServiceAccount token.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: lgtm
+  namespace: clavis-observability
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: lgtm-anyuid
+  namespace: clavis-observability
+rules:
+  - apiGroups: ["security.openshift.io"]
+    resources: ["securitycontextconstraints"]
+    resourceNames: ["anyuid"]
+    verbs: ["use"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: lgtm-anyuid
+  namespace: clavis-observability
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: lgtm-anyuid
+subjects:
+  - kind: ServiceAccount
+    name: lgtm
+    namespace: clavis-observability
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lgtm
+  namespace: clavis-observability
+  labels: {app.kubernetes.io/name: lgtm}
+spec:
+  replicas: 1
+  # One pod at a time: the data is an emptyDir and a second 1Gi pod during a
+  # rolling update does not fit beside the rest of clavis on one CRC node.
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: lgtm}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: lgtm}
+    spec:
+      serviceAccountName: lgtm
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 0
+      containers:
+        - name: lgtm
+          image: docker.io/grafana/otel-lgtm@sha256:9fe7517699e00adb1573b52f5c6217813b1360090629e1f115e2d9f5721a53a2
+          env:
+            # Everyone who gets past grafana-proxy is the same anonymous
+            # Viewer. The image defaults that role to Admin and creates an
+            # admin/admin account; here there is no admin account, no login
+            # form and no basic auth. viewers_can_edit opens Explore and lets a
+            # viewer change a dashboard in the browser; nothing saves.
+            - {name: GF_AUTH_ANONYMOUS_ENABLED, value: "true"}
+            - {name: GF_AUTH_ANONYMOUS_ORG_ROLE, value: Viewer}
+            - {name: GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION, value: "true"}
+            - {name: GF_USERS_VIEWERS_CAN_EDIT, value: "true"}
+            - {name: GF_AUTH_DISABLE_LOGIN_FORM, value: "true"}
+            - {name: GF_AUTH_BASIC_ENABLED, value: "false"}
+            # Egress from the namespace is closed (networkpolicy.yaml): no
+            # plugin downloads from grafana.com, no update or usage checks.
+            - {name: GF_PLUGINS_PREINSTALL_DISABLED, value: "true"}
+            - {name: GF_ANALYTICS_REPORTING_ENABLED, value: "false"}
+            - {name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false"}
+            - {name: GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES, value: "false"}
+            - {name: GF_NEWS_NEWS_FEED_ENABLED, value: "false"}
+          ports:
+            - {name: grafana, containerPort: 3000}
+            - {name: otlp-http, containerPort: 4318}
+          readinessProbe:
+            httpGet: {path: /api/health, port: grafana}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 200m, memory: 1Gi}
+            limits: {memory: 2Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: lgtm
+  namespace: clavis-observability
+spec:
+  selector: {app.kubernetes.io/name: lgtm}
+  ports:
+    - {name: grafana, port: 3000, targetPort: grafana}
+    - {name: otlp-http, port: 4318, targetPort: otlp-http}

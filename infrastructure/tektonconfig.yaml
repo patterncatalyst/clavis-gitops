@@ -96,4 +96,4 @@ spec:
           matchExpressions:
             - key: clavis.patterncatalyst.io/side
               operator: NotIn
-              values: ["delivery", "delivery-controllers"]
+              values: ["delivery", "delivery-controllers", "observability"]
