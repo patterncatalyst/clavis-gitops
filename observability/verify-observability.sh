@@ -18,31 +18,36 @@
 #      8888), the backend (3000, 4318) or the proxy's pod port 8443; each name
 #      must resolve, and the same probe reaching the API server is the
 #      control                                                  -> blocked
-#   10. the backend reaching the API server or a host off the cluster (SKIP
-#       when the probe pod cannot reach that host either)       -> blocked
-#   11. the pipeline ServiceAccount in clavis creates an OpenTelemetryCollector
+#   10. the backend reaching the API server                      -> blocked
+#   11. the backend reaching a host off the cluster (SKIP when the probe pod
+#       cannot reach it either)                                  -> blocked
+#   12. the pipeline ServiceAccount in clavis creates an OpenTelemetryCollector
 #       there (admission-observability.yaml)                    -> denied
-#   12. a cluster admin outside clavis-release-admins runs a pod, or execs, in
-#       clavis-observability                                    -> denied denied
+#   13. a cluster admin outside clavis-release-admins runs a pod, execs,
+#       proxies to Grafana through the API server, or takes a token for the
+#       backend's ServiceAccount in clavis-observability; only a denial by
+#       the policy counts, not an RBAC refusal                  -> denied x4
 # Grafana, through the Route and grafana-proxy:
-#   13. reencrypt TLS with an HTTP redirect                     -> reencrypt/Redirect
-#   14. no credentials, a token whose user has no access here, your own token
+#   14. reencrypt TLS with an HTTP redirect                     -> reencrypt/Redirect
+#   15. no credentials, a token whose user has no access here, your own token
 #       on /api/health                                          -> 403 403 200
-#   15. as the anonymous Viewer: create a folder; Loki push, Prometheus
+#   16. as the anonymous Viewer: create a folder; Loki push, Prometheus
 #       remote write and admin API through the datasource proxy -> 403 403 403 403
-#   16. the image's admin/admin through the login API           -> refused
+#   17. the image's admin/admin through the login API           -> refused
 # Telemetry from clavis-apps (one request to each lane first, then up to a
 # minute for exporters to flush):
-#   17-18. Tempo has a trace from clavis-java and clavis-python -> found
-#   19-20. Prometheus has metrics from both lanes               -> found
-#   21. Loki has logs from the running clavis-java pods (clavis-python
+#   18-19. Tempo has a trace from clavis-java and clavis-python -> found
+#   20-21. Prometheus has metrics from both lanes               -> found
+#   22. Loki has logs from the running clavis-java pods (clavis-python
 #       exports no logs)                                        -> found
 #
 # Usage: observability/verify-observability.sh   (oc logged in with a token, as
-#        a member of clavis-release-admins: check 10 execs into the backend)
+#        a member of clavis-release-admins: checks 10 and 11 exec into the
+#        backend, which the namespace policy allows only release admins)
 # Creates one short-lived probe pod in the default namespace and deletes it.
 # Tokens reach curl through a file descriptor, never a command line.
 set -euo pipefail
+set +x  # a trace would print the bearer tokens below
 
 NS=clavis-observability
 APPS_NS=clavis-apps
@@ -75,11 +80,14 @@ retry() {
     printf '%s\n' "$got"; return 0
   done
 }
-# verdict <oc args...>: admitted, denied (by admission or RBAC) or the error
+# verdict <oc args...>: admitted, denied (by a ValidatingAdmissionPolicy),
+# rbac-forbidden (refused before admission ran, so the policy was not tested)
+# or the error
 verdict() {
   local out
   if out=$(oc "$@" 2>&1); then echo admitted
-  elif grep -qE 'denied request|forbidden' <<<"$out"; then echo denied
+  elif grep -qE "ValidatingAdmissionPolicy '[^']+' with binding '[^']+' denied request" <<<"$out"; then echo denied
+  elif grep -q forbidden <<<"$out"; then echo rbac-forbidden
   else tail -1 <<<"$out"; fi
 }
 
@@ -99,19 +107,24 @@ oc get configmap default-ingress-cert -n openshift-config-managed \
 [[ -s $work/ingress-ca.crt ]] || die "the router CA is empty"
 host=$(oc get route grafana -n "$NS" -o jsonpath='{.spec.host}' || true)
 [[ -n $host ]] || die "route grafana in $NS not found; apply observability/ first"
-# grafana [token-command] <curl args...>: a request through the Route, with the
-# bearer token that token-command prints ("-" for none)
+# Two bearer tokens, held in variables and handed to curl through a file
+# descriptor: yours, and a ten-minute token for a ServiceAccount with no access
+# in this namespace.
+my_token=$(oc whoami -t) || die "cannot read your token"
+outsider_token=$(oc create token default -n "$APPS_NS" --duration=10m) || die "cannot create the outsider token"
+[[ -n $my_token && -n $outsider_token ]] || die "empty token"
+# grafana <me|outsider|-> <curl args...>: a request through the Route, with that
+# bearer token ("-" for none)
 grafana() {
-  local token_cmd=$1; shift
-  if [[ $token_cmd == - ]]; then
-    curl -sS --max-time 15 --cacert "$work/ingress-ca.crt" "$@"
-  else
-    curl -sS --max-time 15 --cacert "$work/ingress-ca.crt" \
-      -H @<(printf 'Authorization: Bearer %s\n' "$($token_cmd)") "$@"
-  fi
+  local who=$1; shift
+  case $who in
+    -) curl -sS --max-time 15 --cacert "$work/ingress-ca.crt" "$@" ;;
+    me) curl -sS --max-time 15 --cacert "$work/ingress-ca.crt" \
+          -H @<(printf 'Authorization: Bearer %s\n' "$my_token") "$@" ;;
+    outsider) curl -sS --max-time 15 --cacert "$work/ingress-ca.crt" \
+          -H @<(printf 'Authorization: Bearer %s\n' "$outsider_token") "$@" ;;
+  esac
 }
-me() { oc whoami -t; }
-outsider_token() { oc create token default -n "$APPS_NS" --duration=10m; }
 status() { grafana "$1" -o /dev/null -w '%{http_code}' "${@:2}" || echo error; }
 
 # --- install -------------------------------------------------------------------
@@ -127,8 +140,8 @@ check "otel-lgtm backend ready" "$(ready lgtm)" 1/1
 check "grafana-proxy ready" "$(ready grafana-proxy)" 1/1
 
 # --- containment ---------------------------------------------------------------
-operator_np=$(oc get networkpolicy otel-collector-networkpolicy -n "$NS" --ignore-not-found -o name)
-check "operator NetworkPolicy for the collector" "$([[ -n $operator_np ]] && echo present || echo absent)" absent
+operator_np=$(oc get networkpolicy otel-collector-networkpolicy -n "$NS" --ignore-not-found -o name || echo "lookup failed")
+check "operator NetworkPolicy for the collector" "$([[ -n $operator_np ]] && echo "present: $operator_np" || echo absent)" absent
 scc() {  # <label selector>: the SCCs of its running pods, one word if they agree
   oc get pods -n "$NS" -l "$1" --field-selector=status.phase=Running \
     -o jsonpath='{range .items[*]}{.metadata.annotations.openshift\.io/scc}{"\n"}{end}' | sort -u | paste -sd/ -
@@ -153,7 +166,8 @@ fi
 # control: reachable from default, it shows the probe can connect at all.
 proxy_ip=$(oc get pods -n "$NS" -l app.kubernetes.io/name=grafana-proxy --field-selector=status.phase=Running \
   -o jsonpath='{.items[0].status.podIP}' || true)
-image=$(oc get deployment lgtm -n "$NS" -o jsonpath='{.spec.template.spec.containers[0].image}')
+image=$(oc get deployment lgtm -n "$NS" -o jsonpath='{.spec.template.spec.containers[0].image}') ||
+  die "cannot read the otel-lgtm image"
 targets="otel-collector.$NS.svc/4317 otel-collector.$NS.svc/4318 otel-collector-monitoring.$NS.svc/8888"
 targets+=" lgtm.$NS.svc/3000 lgtm.$NS.svc/4318 ${proxy_ip:-no-proxy-pod}/8443"
 probe_script='
@@ -172,7 +186,7 @@ oc run "$PROBE_POD" -n default --restart=Never --image="$image" --labels=app=cla
   --command -- bash -c "$probe_script" >/dev/null
 oc wait pod "$PROBE_POD" -n default --for=jsonpath='{.status.phase}'=Succeeded --timeout=120s >/dev/null ||
   die "probe pod did not finish: $(oc get pod "$PROBE_POD" -n default -o jsonpath='{.status.phase}')"
-probe_out=$(oc logs "$PROBE_POD" -n default)
+probe_out=$(oc logs "$PROBE_POD" -n default) || die "cannot read the probe pod log"
 if ! grep -q '^done$' <<<"$probe_out" || ! grep -q '^control open$' <<<"$probe_out"; then
   got="probe could not connect anywhere"
 else
@@ -181,14 +195,17 @@ fi
 check "from outside $APPS_NS: collector, backend, proxy ports" "${got:-blocked}" blocked
 backend_probe=$(oc exec -n "$NS" deploy/lgtm -- bash -c '
   for t in kubernetes.default.svc/443 1.1.1.1/443; do
-    timeout 5 bash -c "</dev/tcp/${t%/*}/${t#*/}" 2>/dev/null && echo "open $t"
-  done; echo done' 2>&1) || backend_probe="exec failed: $backend_probe"
+    timeout 5 bash -c "</dev/tcp/${t%/*}/${t#*/}" 2>/dev/null && echo "open $t" || echo "blocked $t"
+  done' 2>&1) || backend_probe="exec failed: ${backend_probe//$'\n'/ }"
+# The API server half needs no control: the probe pod's control just reached it.
+# The off-cluster half counts only if the probe pod could reach that host.
+api=$(grep -oE '^(open|blocked) kubernetes' <<<"$backend_probe" | cut -d' ' -f1 || true)
+check "from the backend: the API server" "${api:-$backend_probe}" blocked
 if grep -q '^internet open$' <<<"$probe_out"; then
-  got=$(grep '^open ' <<<"$backend_probe" | paste -sd, - || true)
-  grep -q '^done$' <<<"$backend_probe" || got=${backend_probe//$'\n'/ }
-  check "from the backend: API server, a host off the cluster" "${got:-blocked}" blocked
+  off=$(grep -oE '^(open|blocked) 1\.1\.1\.1' <<<"$backend_probe" | cut -d' ' -f1 || true)
+  check "from the backend: a host off the cluster" "${off:-$backend_probe}" blocked
 else
-  skip "from the backend: API server, a host off the cluster" "the probe pod cannot reach 1.1.1.1 either"
+  skip "from the backend: a host off the cluster" "the probe pod cannot reach 1.1.1.1 either"
 fi
 check "pipeline ServiceAccount creates a collector in clavis" \
   "$(verdict create -n clavis --dry-run=server --as=system:serviceaccount:clavis:pipeline -f - <<'EOF'
@@ -202,16 +219,16 @@ spec:
     service: {pipelines: {traces: {receivers: [otlp], exporters: [debug]}}}
 EOF
 )" denied
-check "outsider cluster admin: pod, exec in this namespace" \
-  "$(verdict run clavis-verify-probe -n "$NS" --image="$image" --dry-run=server "${OUTSIDER[@]}") $(verdict exec -n "$NS" deploy/lgtm "${OUTSIDER[@]}" -- true)" \
-  "denied denied"
+check "outsider cluster admin: pod, exec, proxy, token" \
+  "$(verdict run clavis-verify-probe -n "$NS" --image="$image" --dry-run=server "${OUTSIDER[@]}") $(verdict exec -n "$NS" deploy/lgtm "${OUTSIDER[@]}" -- true) $(verdict get --raw "/api/v1/namespaces/$NS/services/lgtm:3000/proxy/api/health" "${OUTSIDER[@]}") $(verdict create token lgtm -n "$NS" --duration=10m "${OUTSIDER[@]}" | sed 's/^eyJ.*/admitted/')" \
+  "denied denied denied denied"
 
 # --- Grafana -------------------------------------------------------------------
 check "Route TLS" \
   "$(oc get route grafana -n "$NS" -o jsonpath='{.spec.tls.termination}/{.spec.tls.insecureEdgeTerminationPolicy}')" \
   reencrypt/Redirect
 check "/api/health: no credentials, no access, your token" \
-  "$(status - "https://$host/api/health") $(status outsider_token "https://$host/api/health") $(status me "https://$host/api/health")" \
+  "$(status - "https://$host/api/health") $(status outsider "https://$host/api/health") $(status me "https://$host/api/health")" \
   "403 403 200"
 ds="https://$host/api/datasources/proxy/uid"
 check "Viewer writes: folder, Loki push, Prom write, Prom admin" \
@@ -219,7 +236,7 @@ check "Viewer writes: folder, Loki push, Prom write, Prom admin" \
   "403 403 403 403"
 # admin/admin is the image default, not a secret.
 login=$(status me -X POST -H 'Content-Type: application/json' -d '{"user":"admin","password":"admin"}' "https://$host/login")
-check "default admin/admin through the login API" "$([[ $login == 4?? ]] && echo refused || echo "$login")" refused
+check "default admin/admin through the login API" "$([[ $login == 40[0-3] ]] && echo refused || echo "$login")" refused
 
 # --- telemetry -----------------------------------------------------------------
 for lane in clavis-java clavis-python; do

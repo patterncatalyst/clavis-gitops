@@ -88,7 +88,14 @@ spec:
             - --tls-key=/etc/tls/private/tls.key
             - --cookie-secret-file=/etc/proxy/session/session_secret
             - --cookie-secure=true
+            # A session is not re-checked once signed in: losing access in
+            # OpenShift ends it only when the cookie expires. Signing in again
+            # is a redirect, with no prompt.
+            - --cookie-expire=15m
+            # Forward nothing that authenticates: no access token, and no Basic
+            # header (Grafana's basic auth is off); X-Forwarded-User stays.
             - --pass-access-token=false
+            - --pass-basic-auth=false
           ports:
             - {name: https, containerPort: 8443}
           readinessProbe:
@@ -100,6 +107,7 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
+            readOnlyRootFilesystem: true
           volumeMounts:
             - {name: tls, mountPath: /etc/tls/private, readOnly: true}
             - {name: session, mountPath: /etc/proxy/session, readOnly: true}

@@ -533,3 +533,18 @@ create RBAC, which check 20 now guards; kube-system trust is by username prefix.
   probes, retries for all telemetry, no empty-to-pass paths, tokens via fd.
   21/21 live. Loki wiped by backend restarts (emptyDir) until the lane logs
   again: restart the lane (oc argo rollouts restart) before the Loki check.
+
+### D3 delta re-review (2026-12-30)
+
+0 BLOCK, 3 TRACK, 8 NIT, all fixed (owner: "Fix all + live checks"):
+- Live: bearer tokens are NOT forwarded upstream (proxy swaps Authorization
+  for Basic `user:`); now `--pass-basic-auth=false` too. Header echo pod
+  showed scheme and length only.
+- Live: a cookie session survives losing access (not re-checked). Set
+  `--cookie-expire=15m`; tested with 30s: 200 then 403 after view removed.
+- verdict() counts only VAP denials; tokens held in variables (die if empty);
+  check 10 split (API server always, internet with control); outsider check
+  adds API-server proxy and SA token; pods/proxy + services/proxy in the VAP;
+  OTel VAP covers `opentelemetry.io/*` and exempts the operator on spec;
+  router selector = policy-group label; proxy readOnlyRootFilesystem; cookie
+  secret hex 16. verify-observability.sh 22/22.

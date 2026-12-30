@@ -4,7 +4,8 @@
 # anyuid) and grafana-proxy, the OAuth client in front of every query. As in
 # clavis-delivery, only release admins, the OpenTelemetry operator (which owns
 # the collector) and kube-system controllers create or change pod specs; only
-# release admins exec, attach, port-forward or add ephemeral containers; tokens
+# release admins exec, attach, port-forward, proxy through the API server (which
+# would reach Grafana around grafana-proxy) or add ephemeral containers; tokens
 # go only to the kubelet and platform controllers. RBAC is the first control:
 # tektonconfig.yaml keeps Tekton's pipeline ServiceAccount (edit) out.
 #
@@ -12,8 +13,10 @@
 # any ServiceAccount with edit somewhere (Tekton's pipeline in clavis and
 # clavis-highside) could create a collector or an Instrumentation, and the
 # operator would build the workload for it. OpenTelemetry objects are allowed
-# only in clavis-observability, written by release admins; the operator may
-# update them without changing their spec.
+# only in clavis-observability, written by release admins and the operator
+# (which may rewrite a spec when it upgrades); others may update them without
+# changing their spec. The rule covers every resource in the opentelemetry.io
+# group, so a CRD a later operator version adds is covered too.
 #
 # Cluster admins can still edit or remove these policies.
 apiVersion: admissionregistration.k8s.io/v1
@@ -35,7 +38,7 @@ spec:
       - apiGroups: [""]
         apiVersions: ["*"]
         operations: ["CONNECT"]
-        resources: ["pods/exec", "pods/attach", "pods/portforward"]
+        resources: ["pods/exec", "pods/attach", "pods/portforward", "pods/proxy", "services/proxy"]
       - apiGroups: ["apps"]
         apiVersions: ["*"]
         operations: ["CREATE", "UPDATE"]
@@ -78,11 +81,12 @@ spec:
         clavis-observability: only the OpenTelemetry operator, kube-system
         controllers and clavis-release-admins create or change workloads here
     - expression: >-
-        !(variables.sub in ['exec', 'attach', 'portforward', 'ephemeralcontainers']) ||
+        !(variables.sub in ['exec', 'attach', 'portforward', 'ephemeralcontainers', 'proxy']) ||
         variables.admin
       message: >-
         clavis-observability: only clavis-release-admins exec, attach,
-        port-forward or add ephemeral containers here
+        port-forward, proxy through the API server or add ephemeral containers
+        here
     - expression: >-
         !(variables.resource == 'serviceaccounts' && variables.sub == 'token') ||
         variables.admin || variables.operator || variables.kubeSystem ||
@@ -120,7 +124,7 @@ spec:
       - apiGroups: ["opentelemetry.io"]
         apiVersions: ["*"]
         operations: ["CREATE", "UPDATE"]
-        resources: ["opentelemetrycollectors", "instrumentations", "opampbridges", "targetallocators"]
+        resources: ["*"]
   validations:
     - expression: request.namespace == 'clavis-observability'
       message: >-
@@ -128,11 +132,14 @@ spec:
     - expression: >-
         (has(request.userInfo.groups) &&
          request.userInfo.groups.exists(g, g == 'clavis-release-admins' || g == 'system:masters')) ||
+        request.userInfo.username ==
+          'system:serviceaccount:openshift-operators:opentelemetry-operator-controller-manager' ||
         (request.operation == 'UPDATE' && has(object.spec) && has(oldObject.spec) &&
          object.spec == oldObject.spec)
       message: >-
         clavis-observability: OpenTelemetry objects are written by
-        clavis-release-admins; others may not change their spec
+        clavis-release-admins and the OpenTelemetry operator; others may not
+        change their spec
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

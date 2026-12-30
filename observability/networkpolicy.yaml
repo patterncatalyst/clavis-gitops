@@ -86,9 +86,11 @@ spec:
     matchLabels: {app.kubernetes.io/name: grafana-proxy}
   policyTypes: [Ingress, Egress]
   ingress:
+    # The router, by the label OpenShift documents for it; it also matches a
+    # router on the host network. Only cluster admins label namespaces.
     - from:
         - namespaceSelector:
-            matchLabels: {kubernetes.io/metadata.name: openshift-ingress}
+            matchLabels: {policy-group.network.openshift.io/ingress: ""}
       ports:
         - {protocol: TCP, port: 8443}
   egress:
