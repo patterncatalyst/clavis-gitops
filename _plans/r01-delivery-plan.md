@@ -420,3 +420,28 @@ D1 review follow-ups (2026-12-29):
   admission-pipelines; (b) OpenShift ImagePolicy (CRI-O sigstore check at pull,
   any requester), likely blocked on CRC by the disabled MCO; (c) both.
   verify-stackrox gains a check that impersonates the delivery controllers.
+
+Fix applied (owner chose: move controllers), 2026-12-29:
+
+- Dedicated namespace-scoped Argo CD `clavis` and a cluster-scoped
+  RolloutManager in `clavis-delivery` (Subscription env
+  CLUSTER_SCOPED_ARGO_ROLLOUTS_NAMESPACES=clavis-delivery). Not a
+  namespace-scoped RolloutManager in clavis-apps: its controller image would
+  sit inside the signed-only namespace and violate the signer policy.
+- `infrastructure/admission-apps-controllers.yaml`: refuse workload creates and
+  spec changes in clavis-apps from any openshift-* ServiceAccount (Tekton,
+  the default Argo CD instance, and any other platform controller).
+- Migration: clear the old Applications' finalizers and delete them (workloads
+  orphaned, no pod restarts), delete the old AppProject and RolloutManager,
+  apply operators/, infrastructure/, argocd/; the new instance adopted both
+  apps.
+- Re-run: unsigned promotion now fails at the Argo sync (the Deployment patch
+  is denied by "clavis: image not signed by the Chains key"); no canary is
+  created and the running pods stay on a3383132. `git revert` + `oc apply -k
+  argocd/` returned the Application to Synced in ~3s.
+- verify-stackrox gains three impersonation checks (clavis-delivery Argo CD and
+  Rollouts -> RHACS denial; openshift-gitops Argo CD -> VAP denial); all pass.
+- Open: the break-glass VAP still exempts only kube-system/openshift-infra
+  controllers, so a release admin's break-glass on a Rollout stalls (fails
+  closed); the Argo exemption in admission-pipelines still names the
+  openshift-gitops controller (Argo here delivers only apps). Revisit in E.

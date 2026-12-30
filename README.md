@@ -33,7 +33,7 @@ infrastructure/verify-airgap.sh && stackrox/verify-stackrox.sh
 
 ## Status
 
-The operators, tool images, infrastructure and RHACS layers ran on OpenShift Local 4.22.14, and their verify scripts pass (the clavis site's module 3 quotes the output). Signing and signed-only admission ran with the Java lane. The air-gapped Python lane ran its first hermetic build from a verified transfer bundle in `clavis-transfer`, passed the scan gate after a base-image fix, and was signed (the site's module 12). Argo CD and Argo Rollouts delivery (`argocd/`: an AppProject, one Application per lane and a RolloutManager) is applied and synced on the cluster; canary promotion and rollback are next.
+The operators, tool images, infrastructure and RHACS layers ran on OpenShift Local 4.22.14, and their verify scripts pass (the clavis site's module 3 quotes the output). Signing and signed-only admission ran with the Java lane. The air-gapped Python lane ran its first hermetic build from a verified transfer bundle in `clavis-transfer`, passed the scan gate after a base-image fix, and was signed (the site's module 12). Argo CD and Argo Rollouts deliver from `clavis-delivery` (`argocd/`: a dedicated Argo CD instance, an AppProject, one Application per lane and a RolloutManager): a signed Java digest was promoted through a paused canary, and an unsigned one was refused at sync and rolled back with `git revert`. They do not run in `openshift-gitops`, because RHACS admission skips requests from openshift-* ServiceAccounts.
 
 ## Pinned versions
 

@@ -216,5 +216,26 @@ if [[ -n $SIGNED_IMAGE ]]; then
   check "$APPS_NS: SIGNED_IMAGE" "$(admission "$SIGNED_IMAGE")" admitted
 fi
 
+# RHACS admission does not evaluate requests from ServiceAccounts in
+# kube-system or openshift-* namespaces, so a check run as cluster-admin says
+# nothing about what the delivery controllers can create. Impersonate them
+# (system:masters holds RBAC constant): the clavis-delivery controllers must
+# meet the signer policy, and an openshift-* controller must meet
+# infrastructure/admission-apps-controllers.yaml.
+controller_admission() {  # <username>: rhacs, vap, admitted or the error
+  local out
+  if out=$(deploy_probe "$UNSIGNED_IMAGE" | oc create --dry-run=server -o name -f - \
+      --as="$1" --as-group=system:masters 2>&1); then echo admitted
+  elif [[ $out == *"clavis: image not signed by the Chains key"* ]]; then echo rhacs
+  elif [[ $out == *"openshift-* ServiceAccounts may not create or change"* ]]; then echo vap
+  else echo "$out" | grep -v '^$' | head -1; fi
+}
+check "$APPS_NS: unsigned via clavis-delivery Argo CD" \
+  "$(controller_admission system:serviceaccount:clavis-delivery:clavis-argocd-application-controller)" rhacs
+check "$APPS_NS: unsigned via clavis-delivery Rollouts" \
+  "$(controller_admission system:serviceaccount:clavis-delivery:argo-rollouts)" rhacs
+check "$APPS_NS: unsigned via openshift-gitops Argo CD" \
+  "$(controller_admission system:serviceaccount:openshift-gitops:openshift-gitops-argocd-application-controller)" vap
+
 unset rox_token admin_pw
 exit "$fail"
