@@ -268,7 +268,10 @@ DELIVERY_NS=clavis-delivery
 # Secrets, exec or proxy there must be a platform component (kube-system,
 # openshift-*, the RHACS Sensor in stackrox), a delivery controller or a member
 # of clavis-release-admins.
-release_admins=$(oc get group clavis-release-admins -o json 2>/dev/null | jq -c '.users // []')
+review_failed=""
+# Without the Group every release-admin user reads as unexpected; say why.
+release_admins=$(oc get group clavis-release-admins -o json | jq -c '.users // []') ||
+  { release_admins='[]'; review_failed="group clavis-release-admins"; }
 who_can() {  # <verb> <resource> [subresource]: the access review as JSON, or fail
   local out
   # oc warns that discovery does not list serviceaccounts/token, then evaluates
@@ -278,7 +281,7 @@ who_can() {  # <verb> <resource> [subresource]: the access review as JSON, or fa
   jq -e '.kind == "ResourceAccessReviewResponse"' <<<"$out" >/dev/null || return 1
   printf '%s\n' "$out"
 }
-unexpected="" review_failed=""
+unexpected=""
 for access in "get secrets" "create pods exec" "create pods attach" "create pods portforward" \
     "create pods proxy" "create services proxy" "create serviceaccounts token"; do
   read -r verb resource subresource <<<"$access"
@@ -286,7 +289,7 @@ for access in "get secrets" "create pods exec" "create pods attach" "create pods
     review_failed+="${review_failed:+; }$access"
     continue
   fi
-  unexpected+=$(jq -r --argjson admins "${release_admins:-[]}" '
+  unexpected+=$(jq -r --argjson admins "$release_admins" '
     ((.users // [])[] | select(
        (. as $u | $admins | index($u)) or
        (startswith("system:serviceaccount:") | not) and startswith("system:") or
@@ -297,7 +300,7 @@ for access in "get secrets" "create pods exec" "create pods attach" "create pods
 done
 unexpected=$(printf '%s' "$unexpected" | sed '/^$/d' | sort -u | paste -sd, -)
 # A failed review must not read as "nobody unexpected".
-[[ -z $review_failed ]] || unexpected="who-can failed for: $review_failed"
+[[ -z $review_failed ]] || unexpected="lookup failed for: $review_failed"
 check "$DELIVERY_NS: who can read Secrets, exec, proxy or mint tokens" "${unexpected:-expected}" expected
 # A self-provisioner who creates clavis-delivery before bootstrap would be its
 # admin, and the operator trusts the namespace by name: it must have been
