@@ -47,7 +47,9 @@
 # remove them and the clavis-release-admins Group.
 #
 # Usage: stackrox/verify-stackrox.sh
-#   SIGNED_IMAGE=<registry/repo@sha256:...> enables checks 13 and 16; check 22 needs a running pod in clavis-apps.
+#   SIGNED_IMAGE=<registry/repo@sha256:...> enables checks 13 and 16.
+#   Check 21 runs once argocd/ is applied and check 22 once a pod runs in
+#   clavis-apps; until then each prints a SKIP line.
 # Needs oc logged in as a cluster admin, roxctl matching Central, jq and curl.
 # Writes only the temporary ImageStream for check 12, deleted on exit. The API
 # token reaches roxctl alone, through that command's environment, and the admin
@@ -79,6 +81,9 @@ check() {
     printf 'FAIL  %-58s (%s, wanted %s)\n' "$label" "${got:-no result}" "$want"
     fail=1
   fi
+}
+skip() {  # <label> <reason>: a check whose subject does not exist yet; not a failure
+  printf 'SKIP  %-58s (%s)\n' "$1" "$2"
 }
 
 work=$(mktemp -d)
@@ -290,16 +295,20 @@ admin_probe() {  # reads a manifest on stdin: denied (by an admission policy) or
         $out == *"clavis-apps: only clavis-release-admins add ephemeral containers"* ]]; then echo denied
   else echo "${out:-admitted}" | head -1; fi
 }
-check "$DELIVERY_NS: pod as argo-rollouts from outside release admins" \
-  "$(printf 'apiVersion: v1\nkind: Pod\nmetadata: {name: probe, namespace: %s}\nspec: {serviceAccountName: argo-rollouts, containers: [{name: c, image: "%s", command: [sleep, "3600"]}]}\n' \
-     "$DELIVERY_NS" "$UNSIGNED_IMAGE" | admin_probe create -f -)" denied
+if oc get serviceaccount argo-rollouts -n "$DELIVERY_NS" >/dev/null 2>&1; then
+  check "$DELIVERY_NS: pod as argo-rollouts from outside release admins" \
+    "$(printf 'apiVersion: v1\nkind: Pod\nmetadata: {name: probe, namespace: %s}\nspec: {serviceAccountName: argo-rollouts, containers: [{name: c, image: "%s", command: [sleep, "3600"]}]}\n' \
+       "$DELIVERY_NS" "$UNSIGNED_IMAGE" | admin_probe create -f -)" denied
+else
+  skip "$DELIVERY_NS: pod as argo-rollouts from outside release admins" "argocd/ not applied yet"
+fi
 apps_pod=$(oc get pods -n "$APPS_NS" --field-selector=status.phase=Running -o name | head -1)
 if [[ -n $apps_pod ]]; then
   check "$APPS_NS: ephemeral container from outside release admins" \
     "$(admin_probe patch -n "$APPS_NS" "$apps_pod" --subresource=ephemeralcontainers --type=strategic \
        -p "{\"spec\":{\"ephemeralContainers\":[{\"name\":\"probe\",\"image\":\"$UNSIGNED_IMAGE\"}]}}")" denied
 else
-  check "$APPS_NS: ephemeral container from outside release admins" "no running pod" denied
+  skip "$APPS_NS: ephemeral container from outside release admins" "no running pod in $APPS_NS"
 fi
 
 unset rox_token admin_pw

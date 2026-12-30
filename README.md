@@ -26,6 +26,7 @@ Bring-up on OpenShift Local, in outline (the full order, including the release-a
 oc apply --server-side -f stackrox/admission-rhacs.yaml
 bootstrap/install-operators.sh
 oc apply -k tools/ && tools/build-tools.sh "$(git rev-parse HEAD)"
+oc apply --server-side --force-conflicts -f infrastructure/tektonconfig.yaml
 tools/with-tool-images.sh infrastructure/ | oc apply --server-side --force-conflicts -f -
 infrastructure/signing-key.sh && infrastructure/registry-auth.sh
 oc apply --server-side -k stackrox/ && stackrox/bootstrap.sh <scanner-bundle.zip>
