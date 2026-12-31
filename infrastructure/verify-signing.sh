@@ -76,6 +76,13 @@ check() {
     fail=1
   fi
 }
+# yes_no: read `oc auth can-i` output (stdout and stderr) and print yes or no,
+# or the last line when there is neither, so an error shows in the FAIL line.
+yes_no() {
+  local out
+  out=$(cat)
+  grep -xE 'yes|no' <<<"$out" || tail -n 1 <<<"$out"
+}
 
 cfg=$(oc get configmap chains-config -n "$CHAINS_NS" -o json) || die "configmap $CHAINS_NS/chains-config not found; is Tekton Chains installed?"
 cfg=$(jq -c '.data' <<<"$cfg")
@@ -88,9 +95,13 @@ keys=$(oc get secret signing-secrets -n "$CHAINS_NS" -o go-template='{{range $k,
   die "secret $CHAINS_NS/signing-secrets not found"
 check "signing-secrets holds the key pair" "${keys%,}" 'cosign.pub,x509.pem'
 for sa in "${BUILD_SAS[@]}"; do
+  # can-i answers "no" for an account that does not exist, so check it exists first.
+  sa_ns=${sa#system:serviceaccount:}; sa_ns=${sa_ns%%:*}
+  if oc get serviceaccount "${sa##*:}" -n "$sa_ns" >/dev/null 2>&1; then e=exists; else e=missing; fi
+  check "${sa##*:serviceaccount:} exists" "$e" 'exists'
   got=()
   for verb in get list watch; do
-    got+=("$(oc auth can-i "$verb" secret/signing-secrets -n "$CHAINS_NS" --as="$sa" 2>/dev/null || true)")
+    got+=("$( { oc auth can-i "$verb" secret/signing-secrets -n "$CHAINS_NS" --as="$sa" 2>&1 || true; } | yes_no)")
   done
   check "${sa##*:serviceaccount:} cannot get/list/watch the key" "$(IFS=,; echo "${got[*]}")" 'no,no,no'
 done
@@ -100,8 +111,11 @@ if [[ -n "$image" ]]; then
   # Memory-backed temp space where available, so the registry token stays off disk.
   base=${XDG_RUNTIME_DIR:-}
   [[ -d $base && -w $base ]] || base=$([[ -d /dev/shm && -w /dev/shm ]] && echo /dev/shm || echo "${TMPDIR:-/tmp}")
+  tmp=""
+  trap '[[ -z $tmp ]] || rm -rf -- "$tmp"' EXIT
+  trap 'exit 130' INT    # exit runs the EXIT trap; a bare INT trap would carry on
+  trap 'exit 143' TERM
   tmp=$(mktemp -d "$base/verify-signing.XXXXXX")
-  trap 'rm -rf -- "$tmp"' EXIT INT TERM
   host=$(oc get route default-route -n openshift-image-registry -o jsonpath='{.spec.host}' 2>/dev/null) && [[ -n $host ]] ||
     die "the image registry has no default route (oc patch configs.imageregistry.operator.openshift.io/cluster --type=merge -p '{\"spec\":{\"defaultRoute\":true}}')"
   oc get configmap default-ingress-cert -n openshift-config-managed -o jsonpath='{.data.ca-bundle\.crt}' >"$tmp/ca.pem" && [[ -s $tmp/ca.pem ]] ||
