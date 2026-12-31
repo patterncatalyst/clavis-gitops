@@ -21,7 +21,7 @@ spec:
     path: deploy
     kustomize:
       images:
-        - clavis-java=image-registry.openshift-image-registry.svc:5000/clavis/clavis-java@sha256:68e54047b2d7e3f440b127309bb661f1ef076b5cc897070057624af154bc4103
+        - clavis-java=image-registry.openshift-image-registry.svc:5000/clavis/clavis-java@sha256:2e8676eff820bb5318e9829028137a7333d13cac236a5d1e22a3ed4f866f96bd
   destination:
     server: https://kubernetes.default.svc
     namespace: clavis-apps
