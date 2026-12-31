@@ -65,27 +65,38 @@ cleanup() {
   oc delete pod -n clavis -l "$PROBE_LABEL" --ignore-not-found --wait=false >/dev/null 2>&1 || true
   oc delete pod -n clavis-highside -l "$PROBE_LABEL" --ignore-not-found --wait=false >/dev/null 2>&1 || true
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT    # exit runs the EXIT trap; a bare INT trap would carry on
+trap 'exit 143' TERM
 
 fail=0
 
 # probe <namespace> <curl args...>: prints the HTTP status, 000 when curl
 # cannot connect, or nothing when the probe pod never ran (which fails the check).
+# `oc run --rm -i` can replay the pod's output when it re-attaches, so curl
+# ends the status code with a newline and only the last line counts.
 probe() {
   local ns=$1; shift
-  oc -n "$ns" run "airgap-probe-$RANDOM" --image="$PROBE_IMAGE" --restart=Never \
-    --labels="$PROBE_LABEL" --rm -i --quiet --command -- \
-    curl -sS -o /dev/null -w '%{http_code}' --max-time 8 "$@" || true
+  { oc -n "$ns" run "airgap-probe-$RANDOM" --image="$PROBE_IMAGE" --restart=Never \
+      --labels="$PROBE_LABEL" --rm -i --quiet --command -- \
+      curl -sS -o /dev/null -w '%{http_code}\n' --max-time 8 "$@" || true; } | tail -n 1
 }
 
-# can_i <verb> <resource> [namespace]: prints yes/no for the high-side build SA.
+# yes_no: read `oc auth can-i` output (stdout and stderr) and print yes or no,
+# or the last line when there is neither, so an error shows in the FAIL line.
+yes_no() {
+  local out
+  out=$(cat)
+  grep -xE 'yes|no' <<<"$out" || tail -n 1 <<<"$out"
+}
+# can_i <verb> <resource> [namespace]: yes/no for the high-side build SA.
 can_i() {
-  oc auth can-i "$1" "$2" --as="$BUILDER" -n "${3:-clavis-highside}" 2>/dev/null || true
+  { oc auth can-i "$1" "$2" --as="$BUILDER" -n "${3:-clavis-highside}" 2>&1 || true; } | yes_no
 }
 # can_i_layers <verb> <namespace>: image pull (get) or push (update) rights.
 can_i_layers() {
-  oc auth can-i "$1" imagestreams.image.openshift.io --subresource=layers \
-    --as="$BUILDER" -n "$2" 2>/dev/null || true
+  { oc auth can-i "$1" imagestreams.image.openshift.io --subresource=layers \
+      --as="$BUILDER" -n "$2" 2>&1 || true; } | yes_no
 }
 
 # admit <as-user|-> <manifest>: prints admitted, denied (by a clavis policy) or
