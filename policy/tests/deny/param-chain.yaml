@@ -1,0 +1,15 @@
+# expect: param x-image takes $(params.foo)
+# x-image takes its value from a parameter a PipelineRun could override
+# without the *-image name that gets checked.
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: p
+spec:
+  params:
+    - {name: foo, default: "registry.access.redhat.com/ubi10/ubi-minimal@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+  tasks:
+    - name: a
+      taskRef: {name: t}
+      params:
+        - {name: x-image, value: $(params.foo)}

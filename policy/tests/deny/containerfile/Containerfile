@@ -1,0 +1,5 @@
+# expect: COPY --from quay.io/evil/tools:1
+# Each instruction below pulls an image the policy refuses.
+FROM evil.io/x:latest AS build
+COPY --from=quay.io/evil/tools:1 /bin/tool /bin/tool
+RUN --mount=type=bind,from=docker.io/evil/data:1,target=/data true

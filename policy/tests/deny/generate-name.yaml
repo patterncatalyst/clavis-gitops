@@ -1,0 +1,11 @@
+# expect: Pod/p-* runs a privileged container
+apiVersion: v1
+kind: Pod
+metadata:
+  generateName: p-
+spec:
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi10/ubi-minimal@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      securityContext:
+        privileged: true

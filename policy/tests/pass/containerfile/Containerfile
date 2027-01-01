@@ -1,0 +1,5 @@
+ARG BASE=registry.access.redhat.com/ubi10/ubi-minimal:10.3@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+FROM ${BASE} AS build
+RUN --mount=type=bind,source=airgap,target=/airgap true
+FROM ${BASE}
+COPY --from=build /etc/os-release /tmp/os-release

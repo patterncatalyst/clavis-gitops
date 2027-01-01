@@ -1,0 +1,22 @@
+# The two pipelines whose images clavis delivers. Conforma checks an image's
+# SLSA provenance (signed by Chains) against one of these entries.
+clavis_lanes:
+  - pipeline: clavis-java-build
+    namespace: clavis
+    repository: image-registry.openshift-image-registry.svc:5000/clavis/clavis-java
+    git_url: https://github.com/patterncatalyst/clavis-java
+    # pipeline task name -> the Task it must run
+    gated_tasks:
+      create-buildrun: clavis-create-buildrun
+      syft-sbom: clavis-syft-sbom
+      scan-gate: clavis-scan-gate
+      emit-image: clavis-emit-image
+  - pipeline: clavis-python
+    namespace: clavis-highside
+    repository: image-registry.openshift-image-registry.svc:5000/clavis-highside/clavis-python
+    # No git: the high side builds from the transfer bundle, verified on
+    # ingest and again by the build's base-image gate.
+    gated_tasks:
+      syft-sbom: syft-sbom
+      scan-gate: scan-gate
+      emit-image: emit-image

@@ -1,0 +1,6 @@
+# expect: ARG BASE inside a stage
+# A stage-level ARG would change what COPY --from pulls.
+ARG BASE=registry.access.redhat.com/ubi10/ubi-minimal@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+FROM ${BASE} AS build
+ARG BASE=docker.io/evil/x:latest
+COPY --from=${BASE} /a /a

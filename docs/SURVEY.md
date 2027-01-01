@@ -25,3 +25,7 @@ Operator CSVs, installed on the live cluster and pinned in operators/ (Manual ap
 - kubectl-argo-rollouts 1.11.0 (the `oc argo rollouts` plugin)
 - Telemetry backend: docker.io/grafana/otel-lgtm:0.44.0 @sha256:9fe7517699e00adb1573b52f5c6217813b1360090629e1f115e2d9f5721a53a2 (index; Grafana 13.4, Tempo 3.1, Loki 3.7, Prometheus 3.17)
 - Grafana sign-in: registry.redhat.io/openshift4/ose-oauth-proxy-rhel9:v4.22 @sha256:ecdcee3b48b1aaa83ade9ad70736b04eef5375b5d878d7af97026468de482c9c (index)
+
+Policy tools (pinned 2026-12-31; `policy/install-tools.sh` verifies the checksums):
+- conftest 0.71.1, OPA 1.23.3 (the PR gate, `policy-ok`)
+- Conforma CLI (`ec`, the open-source Enterprise Contract) v0.10.99 (the provenance rules in `policy/ec/`)
