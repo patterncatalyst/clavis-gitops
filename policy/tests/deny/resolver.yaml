@@ -1,0 +1,11 @@
+# expect: uses remote resolution
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  generateName: r-
+spec:
+  pipelineRef:
+    resolver: git
+    params:
+      - {name: url, value: https://github.com/example/pipelines}
+      - {name: pathInRepo, value: pipeline.yaml}

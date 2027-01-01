@@ -1,0 +1,14 @@
+# expect: Pod/p shares the node's hostNetwork namespace
+# A List: each item is checked as an object.
+apiVersion: v1
+kind: List
+items:
+  - apiVersion: v1
+    kind: Pod
+    metadata:
+      name: p
+    spec:
+      hostNetwork: true
+      containers:
+        - name: c
+          image: registry.access.redhat.com/ubi10/ubi-minimal@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

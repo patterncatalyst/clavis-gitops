@@ -6,11 +6,17 @@ on:
     branches: [main]
   pull_request:
 
+# Read-only token: no job writes to the repository.
+permissions:
+  contents: read
+
 jobs:
   scaffold:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Required seed files exist and renovate.json parses
         run: |
           for f in README.md LICENSE LICENSE-docs.md renovate.json docs/SURVEY.md; do
@@ -21,9 +27,11 @@ jobs:
   manifests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: shellcheck
-        run: shellcheck --severity=warning bootstrap/*.sh infrastructure/*.sh tools/*.sh observability/*.sh
+        run: shellcheck --severity=warning bootstrap/*.sh infrastructure/*.sh tools/*.sh observability/*.sh stackrox/*.sh policy/*.sh policy/ec/*.sh policy/tests/*.sh
       - name: kustomize build
         run: |
           kubectl kustomize operators >/dev/null
@@ -41,12 +49,43 @@ jobs:
       - name: Chains signing key (offline)
         run: infrastructure/test-signing-key.sh
 
+  # The PR gate: the Rego rules and their tests, then the rules over this
+  # repository. clavis-java and clavis-python are to run the same check.sh
+  # against this policy at a pinned commit.
+  policy-ok:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install conftest and OPA (pinned, checksum-verified)
+        run: |
+          policy/install-tools.sh "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # --threshold fails the step when tests stop reaching the rules.
+      - name: Rule tests and coverage
+        run: |
+          opa test --coverage --threshold 98 policy/rego policy/data/clavis.yaml >/dev/null
+          opa test --coverage --threshold 98 policy/ec/rules policy/ec/data >/dev/null
+          opa test policy/rego policy/data/clavis.yaml
+          opa test policy/ec/rules policy/ec/data
+      # conftest embeds its own OPA; the fixtures run every parser through it.
+      - name: End-to-end fixtures (deny and pass, every parser)
+        run: policy/tests/run.sh
+      # Every tracked manifest, Containerfile and uv.lock, found with git
+      # ls-files, so a new directory is checked without editing this file.
+      - name: Policy over this repository
+        run: policy/check-repo.sh .
+
   ci-ok:
     if: always()
-    needs: [scaffold, manifests]
+    needs: [scaffold, manifests, policy-ok]
     runs-on: ubuntu-latest
     steps:
       - name: All needed jobs succeeded or were skipped
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: jq -e 'to_entries | all(.value.result == "success" or .value.result == "skipped")' <<<"$NEEDS"
+        # policy-ok must have run and passed; a skipped policy job fails CI.
+        run: |
+          jq -e 'to_entries | all(.value.result == "success" or .value.result == "skipped")' <<<"$NEEDS"
+          jq -e '.["policy-ok"].result == "success"' <<<"$NEEDS"

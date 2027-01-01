@@ -1,0 +1,285 @@
+# Data for the clavis Rego rules (policy/rego). One list, read by the PR gate
+# in all three repos, so an image the cluster may run is approved in one place.
+clavis:
+  # Images pulled from outside the cluster: by digest, from these repositories.
+  # A tag in front of the digest (name:1.24@sha256:...) is a readable hint.
+  allowed_repositories:
+    - registry.access.redhat.com/ubi10/openjdk-25
+    - registry.access.redhat.com/ubi10/openjdk-25-runtime
+    - registry.access.redhat.com/ubi10/python-314-minimal
+    - registry.access.redhat.com/ubi10/ubi
+    - registry.access.redhat.com/ubi10/ubi-minimal
+    - registry.access.redhat.com/ubi9/buildah
+    - registry.redhat.io/advanced-cluster-security/rhacs-roxctl-rhel9
+    - registry.redhat.io/openshift4/ose-cli-rhel9
+    - registry.redhat.io/openshift4/ose-oauth-proxy-rhel9
+    # The high side's buildah: Red Hat's ubi9/buildah has no immutable tag
+    # with the user-namespace setup the air-gap strategy needs.
+    - quay.io/buildah/stable
+    # Observability backend (one pod; behind the OAuth proxy).
+    - docker.io/grafana/otel-lgtm
+
+  internal_registry: image-registry.openshift-image-registry.svc:5000
+
+  # Images the pipelines build, by digest (kustomize writes the digest).
+  built_repositories:
+    - clavis/clavis-java
+    - clavis-highside/clavis-python
+
+  # Tool images built on the cluster. Manifests name them bare;
+  # tools/with-tool-images.sh fills in the digest recorded in ConfigMap
+  # clavis-tool-images, so a digest written in git would bypass the record.
+  tool_repositories:
+    - clavis-tools/syft
+    - clavis-tools/oras
+    - clavis-tools/pypiserver
+
+  # Objects that may run a container as UID 0: the buildah strategies, and
+  # the otel-lgtm image, which needs root to start (anyuid, all capabilities
+  # dropped).
+  root_allowed:
+    - ClusterBuildStrategy/clavis-buildah
+    - ClusterBuildStrategy/buildah-airgap
+    - Deployment/clavis-observability/lgtm
+
+  # Capabilities an object may add: buildah sets file capabilities when it
+  # unpacks a base image.
+  capabilities_allowed:
+    ClusterBuildStrategy/clavis-buildah: [SETFCAP]
+    ClusterBuildStrategy/buildah-airgap: [SETFCAP]
+
+  # Every ClusterRoleBinding, and every RoleBinding to a role in
+  # restricted_roles, matches one entry here on binding, role and subjects.
+  restricted_roles:
+    - cluster-admin
+    - admin
+    - edit
+    - pipelines-scc-clusterrole
+  privileged_bindings:
+    - binding: ClusterRoleBinding/clavis-grafana-proxy-auth-delegator
+      role: system:auth-delegator
+      subjects: [ServiceAccount/clavis-observability/grafana-proxy]
+    - binding: RoleBinding/clavis-highside/clavis-builder-scc
+      role: pipelines-scc-clusterrole
+      subjects: [ServiceAccount/clavis-highside/clavis-builder]
+    - binding: RoleBinding/clavis-tools/tools-builder-scc
+      role: pipelines-scc-clusterrole
+      subjects: [ServiceAccount/clavis-tools/tools-builder]
+    - binding: RoleBinding/clavis-observability/lgtm-anyuid
+      role: lgtm-anyuid
+      subjects: [ServiceAccount/clavis-observability/lgtm]
+
+  # Roles that may grant use of a SecurityContextConstraints, and which SCCs.
+  # A RoleBinding to one of them must be listed in privileged_bindings.
+  scc_roles:
+    - role: Role/clavis-observability/lgtm-anyuid
+      resourceNames: [anyuid]
+
+  # Subjects no binding may name.
+  broad_subjects:
+    - Group/system:authenticated
+    - Group/system:unauthenticated
+    - Group/system:serviceaccounts
+    - User/system:anonymous
+
+  # Resources no Role or ClusterRole here may grant, with any verb.
+  sensitive_resources:
+    - secrets
+    - serviceaccounts/token
+    - pods/exec
+    - pods/attach
+    - pods/portforward
+
+  # ServiceAccounts bound to an SCC, and the only kinds that may run as them.
+  privileged_service_accounts:
+    accounts: [clavis-builder, tools-builder, pipeline]
+    kinds: [Build, BuildRun, PipelineRun, TaskRun]
+
+  # Tekton parameters named *-image that are push targets, not images a
+  # step runs.
+  pushed_image_params:
+    - output-image
+
+  # Shipwright parameters whose value is a whitespace-separated list of
+  # images the build may use.
+  image_list_params:
+    - approved-base-images
+
+  # Package indexes uv.lock may resolve from. The high side installs the same
+  # locked files from the transfer bundle, checked by hash.
+  python_indexes:
+    - https://pypi.org/simple
+
+  # Python artifact hosts: every wheel and sdist URL in uv.lock starts with
+  # one of these.
+  python_file_hosts:
+    - https://files.pythonhosted.org/
+
+  # Kinds the repositories may contain. Anything else is refused until it is
+  # added here with the rules it needs.
+  allowed_kinds:
+    - AppProject
+    - Application
+    - ArgoCD
+    - Build
+    - BuildRun
+    - Central
+    - ClusterBuildStrategy
+    - ClusterRole
+    - ClusterRoleBinding
+    - ConfigMap
+    - Deployment
+    - List
+    - Namespace
+    - NetworkPolicy
+    - OpenTelemetryCollector
+    - PersistentVolumeClaim
+    - Pipeline
+    - PipelineRun
+    - Pod
+    - Role
+    - RoleBinding
+    - Rollout
+    - RolloutManager
+    - Route
+    - SecuredCluster
+    - SecurityPolicy
+    - Service
+    - ServiceAccount
+    - Subscription
+    - Task
+    - TektonConfig
+    - ValidatingAdmissionPolicy
+    - ValidatingAdmissionPolicyBinding
+
+  # Fields that hold an image reference that is not pulled to run: push
+  # targets, and the high side's source bundle (pulled by the build, which
+  # records its digest).
+  image_string_exempt:
+    - {kind: Build, path: spec.output.image}
+    - {kind: BuildRun, path: spec.output.image}
+    - {kind: BuildRun, path: spec.build.spec.output.image}
+    - {kind: Build, path: spec.source.ociArtifact.image}
+
+  # Shipwright build-args values, exactly (switches, not images).
+  build_args_allowed:
+    - AIRGAP=0
+    - AIRGAP=1
+    - UV_FIND_LINKS=/airgap/wheels
+
+  # ClusterRoles any RoleBinding may use.
+  safe_roles:
+    - view
+    - system:image-puller
+    - system:image-builder
+
+  selinux_types_allowed:
+    - container_t
+
+  # Where a Shipwright Build may take its source from.
+  build_sources:
+    git_urls:
+      - https://github.com/patterncatalyst/clavis-java
+    oci_repositories:
+      - clavis-transfer/clavis-python-source
+
+  # Argo CD: the sources an Application may deliver, and the one AppProject.
+  argocd_sources:
+    - repoURL: https://github.com/patterncatalyst/clavis-java
+      path: deploy
+    - repoURL: https://github.com/patterncatalyst/clavis-python
+      path: deploy/base
+  appprojects:
+    clavis-delivery/clavis:
+      description: clavis lanes delivered by signed digest into clavis-apps
+      sourceRepos:
+        - https://github.com/patterncatalyst/clavis-java
+        - https://github.com/patterncatalyst/clavis-python
+      destinations:
+        - server: https://kubernetes.default.svc
+          namespace: clavis-apps
+      clusterResourceWhitelist: []
+      namespaceResourceWhitelist:
+        - {group: apps, kind: Deployment}
+        - {group: argoproj.io, kind: Rollout}
+        - {group: "", kind: Service}
+        - {group: route.openshift.io, kind: Route}
+
+  # Every Namespace, with its exact labels and annotations. The admission
+  # policies and TektonConfig select namespaces by these labels.
+  namespaces:
+    clavis: {labels: {clavis.patterncatalyst.io/side: low}}
+    clavis-apps:
+      labels:
+        argocd.argoproj.io/managed-by: clavis-delivery
+        clavis.patterncatalyst.io/side: delivery
+    clavis-delivery: {labels: {clavis.patterncatalyst.io/side: delivery-controllers}}
+    clavis-highside: {labels: {clavis.patterncatalyst.io/side: high}}
+    clavis-observability:
+      labels:
+        clavis.patterncatalyst.io/side: observability
+        pod-security.kubernetes.io/audit: baseline
+        pod-security.kubernetes.io/enforce: baseline
+        pod-security.kubernetes.io/warn: baseline
+        security.openshift.io/scc.podSecurityLabelSync: "false"
+    clavis-tools: {labels: {clavis.patterncatalyst.io/side: tools}}
+    clavis-transfer: {labels: {clavis.patterncatalyst.io/side: transfer}}
+    stackrox: {}
+
+  # Operator Subscriptions: package -> catalog and the exact spec.config
+  # (none when absent). Each also needs Manual approval and a startingCSV.
+  subscriptions:
+    openshift-gitops-operator:
+      source: redhat-operators
+      config:
+        env:
+        - name: CLUSTER_SCOPED_ARGO_ROLLOUTS_NAMESPACES
+          value: clavis-delivery
+        - name: DISABLE_DEFAULT_ARGOCD_INSTANCE
+          value: 'true'
+    openshift-pipelines-operator-rh:
+      source: redhat-operators
+    opentelemetry-product:
+      source: redhat-operators
+    rhacs-operator:
+      source: redhat-operators
+      config:
+        env:
+        - name: IGNORE_UNSAFE_RBAC
+          value: 'true'
+
+  # TektonConfig spec, exactly: Chains signing, resolver switches and the
+  # namespace selector. infrastructure/tektonconfig.yaml must match it.
+  tektonconfig_spec:
+    chain:
+      disabled: false
+      artifacts.oci.format: simplesigning
+      artifacts.oci.storage: oci
+      artifacts.oci.signer: x509
+      artifacts.taskrun.format: in-toto
+      artifacts.taskrun.storage: ""
+      artifacts.taskrun.signer: ""
+      artifacts.pipelinerun.format: in-toto
+      artifacts.pipelinerun.storage: oci
+      artifacts.pipelinerun.signer: x509
+      transparency.enabled: "false"
+    pipeline:
+      enable-git-resolver: false
+      enable-hub-resolver: false
+      enable-bundles-resolver: false
+      enable-cluster-resolver: true
+      cluster-resolver-config:
+        blocked-namespaces: "clavis,clavis-highside"
+      options:
+        configMaps:
+          resolvers-feature-flags:
+            data:
+              enable-http-resolver: "false"
+    platforms:
+      openshift:
+        namespaceSync:
+          namespaceSelector:
+            matchExpressions:
+              - key: clavis.patterncatalyst.io/side
+                operator: NotIn
+                values: ["delivery", "delivery-controllers", "observability"]

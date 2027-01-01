@@ -1,0 +1,6 @@
+# expect: spec.image: evil.example.com/collector
+apiVersion: opentelemetry.io/v1beta1
+kind: OpenTelemetryCollector
+metadata: {name: c, namespace: clavis-observability}
+spec:
+  image: evil.example.com/collector

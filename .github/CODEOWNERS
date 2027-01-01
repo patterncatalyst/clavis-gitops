@@ -1,0 +1,15 @@
+# The policy gates every PR in the clavis repos, and the manifests below
+# steer the platform itself (admission, RBAC, operators, delivery), so a
+# change to any of them needs the owner's review. The branch ruleset
+# enforces it when "Require review from Code Owners" is on.
+/policy/          @patterncatalyst
+/.github/         @patterncatalyst
+/renovate.json    @patterncatalyst
+/.policy-ignore   @patterncatalyst
+/argocd/          @patterncatalyst
+/bootstrap/       @patterncatalyst
+/infrastructure/  @patterncatalyst
+/observability/   @patterncatalyst
+/operators/       @patterncatalyst
+/stackrox/        @patterncatalyst
+/tools/           @patterncatalyst

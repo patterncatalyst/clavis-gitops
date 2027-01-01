@@ -1,0 +1,9 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: clavis
+resources:
+  - deployment.yaml
+images:
+  - name: app
+    newName: registry.access.redhat.com/ubi10/ubi-minimal
+    digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

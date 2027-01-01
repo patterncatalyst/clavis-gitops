@@ -1,0 +1,9 @@
+# expect: not in safe_roles
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: builders
+  namespace: clavis
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: system:build-strategy-custom}
+subjects:
+  - {kind: Group, name: system:authenticated}

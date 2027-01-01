@@ -1,0 +1,12 @@
+# expect: kustomize image clavis-java=docker.io/evil/x:latest
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: clavis-java
+spec:
+  source:
+    repoURL: https://github.com/patterncatalyst/clavis-java
+    path: deploy
+    kustomize:
+      images:
+        - clavis-java=docker.io/evil/x:latest

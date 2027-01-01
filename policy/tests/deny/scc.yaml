@@ -1,0 +1,9 @@
+# expect: kind SecurityContextConstraints is not in allowed_kinds
+# A kind outside allowed_kinds.
+apiVersion: security.openshift.io/v1
+kind: SecurityContextConstraints
+metadata:
+  name: open
+allowPrivilegedContainer: true
+runAsUser: {type: RunAsAny}
+groups: [system:authenticated]

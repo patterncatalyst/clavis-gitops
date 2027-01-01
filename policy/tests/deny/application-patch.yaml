@@ -1,0 +1,13 @@
+# expect: kustomize sets patches
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {name: clavis-java, namespace: clavis-delivery}
+spec:
+  source:
+    repoURL: https://github.com/patterncatalyst/clavis-java
+    targetRevision: 2d91fa55118b0fa202268928a696fd0736fc9f4a
+    path: deploy
+    kustomize:
+      patches:
+        - target: {kind: Deployment}
+          patch: '[{"op": "add", "path": "/spec/template/spec/containers/0/securityContext", "value": {"privileged": true}}]'

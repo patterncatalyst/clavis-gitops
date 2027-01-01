@@ -1,0 +1,4 @@
+# expect: ADD https://example.com/tool.tar.gz
+FROM registry.access.redhat.com/ubi10/ubi-minimal@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+ADD https://example.com/tool.tar.gz /opt/
+ONBUILD RUN true

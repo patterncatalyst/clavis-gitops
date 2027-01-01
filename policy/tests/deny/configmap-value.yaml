@@ -1,0 +1,9 @@
+# expect: give a literal value
+apiVersion: shipwright.io/v1beta1
+kind: BuildRun
+metadata: {generateName: r-}
+spec:
+  build: {name: clavis-python}
+  paramValues:
+    - name: approved-base-images
+      configMapValue: {name: cm, key: k}
