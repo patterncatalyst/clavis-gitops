@@ -51,7 +51,7 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
     refused it as designed. Pin moved to v1.23.1 by the script's "Moving a
     pin" steps (delete Subscription + old CSV); the re-run approved one plan
     holding gitops v1.23.1 + pipelines v1.25.0 (both pinned), then rhacs.
-  - [ ] OTel operator Subscription: added in the observability phase.
+  - [x] OTel operator Subscription: added in the observability phase (#11).
 - [x] **Infrastructure** (`infrastructure/`), applied live:
   - namespaces `clavis` (low side) and `clavis-highside` (high side);
   - `clavis-builder` SA for high-side runs: BuildRun driver Role, pipelines-scc,
@@ -239,7 +239,7 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
   built in-cluster and pinned in the tasks + pypi-mirror (ose-cli for oc);
   Python lane gate on clavis-highside; chapter 14 written (RHACS operator vs
   "upstream StackRox" wording to settle with the owner).
-- [ ] **Delivery and observability**: Argo AppProject + Application (by digest);
+- [x] **Delivery and observability** (done: #8-#12): Argo AppProject + Application (by digest);
   a dedicated AppProject limited to the clavis repos and namespaces (the
   admission exemption trusts the default instance's application controller),
   `ServerSideApply=true` on any Application that syncs `infrastructure/`;
@@ -259,10 +259,10 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
   gate run failed on sqlite-libs CVE-2026-154739/154740 in python-314-minimal;
   bumped base, re-bundled, passed. Python SBOM now pushed with ORAS like Java.
   After merge: rebuild tools (pypiserver base bump) with build-tools.sh.
-- [ ] Fix the cluster-dependent items in the umbrella repo's
+- [x] Fix the cluster-dependent items in the umbrella repo's
   crc5-bringup-checklist as each is exercised.
-- [ ] Fill chapters 12-16 and the workshop modules with captured output.
-- [ ] **Walkthrough demo, end to end (final deliverable, with the deck).** The
+- [x] Fill chapters 12-16 and the workshop modules with captured output.
+- [x] **Walkthrough demo, end to end** (done 2026-12-31: clavis #20, here #13/#14; the deck is slice E). The
   six scripted steps in the umbrella repo's `demo/` and the presenter guide map
   to the deck's closing section. They were written ahead of the delivery layer;
   once the phases above are live, run all six on CRC, fix what breaks, capture
@@ -310,7 +310,7 @@ CRC **OpenShift 4.22.14** (cached bundle), K8s 1.35, classic grpc OLM
 - [ ] Python scan-gate: the same `roxctl version` check as Java (needs a
   script step). `ROXCTL_EXPECTED` sits next to the image digest in the Java
   task; bump both together (Renovate group or a CI check).
-- [ ] Demos: `|| true` after `--showlog` in the negative run in case a newer
+- [x] Demos: `|| true` after `--showlog` in the negative run (java_build in demo/lib.sh) in case a newer
   tkn starts exiting non-zero on a failed run.
 - [x] 2026-12-23 dual delta review (secops 0 BLOCK, devops 6 FIX), owner chose
   all FIX + all TRACK: crypto.py OverflowError on offsets past 2**63;
@@ -468,7 +468,9 @@ Dual review round 1 (2026-12-30), fixes applied and live-verified:
   cluster admin denied `oc exec` and `oc create token` in clavis-delivery.
 - Still open (pre-existing): Chains signs images named by ANY TaskRun, and the
   RHACS signer policy checks signature not provenance, so admission trusts any
-  namespace that can run Tekton. Track for slice E (EC/conftest gate).
+  namespace that can run Tekton. Slice E: `policy/ec/` provenance rules
+  (proved live by `policy/ec/verify-provenance-gate.sh`); enforcing them on
+  the sync path is slice E3.
 
 Delta secops review (2026-12-30): 0 BLOCK. Fixed: (1) the Argo exemption in
 admission-delivery.yaml now covers only Application status/operation writes by
