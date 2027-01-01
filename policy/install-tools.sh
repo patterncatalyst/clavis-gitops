@@ -75,8 +75,8 @@ if [[ -n $with_ec ]]; then
   fetch "https://github.com/conforma/cli/releases/download/v${EC_VERSION}/${ec_asset}" "$tmp/ec"
   verify "$tmp/ec" "$ec_sha"
   install -m 0755 "$tmp/ec" "$bin/ec"
-  "$bin/ec" version | head -1
+  "$bin/ec" version | sed -n 1p
 fi
 
-"$bin/conftest" --version | head -1
-"$bin/opa" version | head -1
+"$bin/conftest" --version | sed -n 1p
+"$bin/opa" version | sed -n 1p
